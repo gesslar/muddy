@@ -43,9 +43,17 @@ jobs:
 
           # The reusable Release workflow only cuts a release when the version was
           # bumped. If there's no release for this tag, there's nothing to attach.
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" mpackage/build/Muddy.mpackage --clobber
-            echo "Attached Muddy.mpackage to release $TAG"
-          else
+          if ! ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null); then
             echo "No release found for $TAG; skipping mpackage attach."
+            exit 0
           fi
+
+          # A release that already carries the mpackage was cut by an earlier run
+          # (a merge without a version bump lands here). Leave its asset alone.
+          if grep -qx 'Muddy.mpackage' <<<"$ASSETS"; then
+            echo "Release $TAG already has Muddy.mpackage; leaving it as is."
+            exit 0
+          fi
+
+          gh release upload "$TAG" mpackage/build/Muddy.mpackage
+          echo "Attached Muddy.mpackage to release $TAG"
