@@ -58,7 +58,7 @@
     "adm-zip": "^0.6.1",
     "chokidar": "^6.0.0",
     "commander": "^15.0.0",
-    "xmlbuilder2": "^4.0.3"
+    "xmlbuilder2": "^5.1.1"
   },
   "devDependencies": {
     "@gesslar/uglier": "^2.4.2",
