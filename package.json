@@ -41,6 +41,7 @@
     "types": "tsc -p tsconfig.types.json",
     "build": "mkdir -pv ./dist && npm pack --pack-destination ./dist/",
     "update": "npx -y npm-check-updates -u && npm install",
+    "update-glu": "curl -fsSL --create-dirs -o mpackage/src/resources/vendor/Glu-single.lua https://github.com/gesslar/Glu/releases/latest/download/Glu-single.lua",
     "submit": "npm publish --access public --//registry.npmjs.org/:_authToken=\"${NPM_ACCESS_TOKEN}\"",
     "test": "node --test",
     "test:watch": "node --test --watch",
