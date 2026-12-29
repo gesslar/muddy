@@ -1,0 +1,43 @@
+# Throwaway. Answers one question: does ssh-keygen behave on CI runners the way
+# it does at a terminal? This branch is never merged.
+name: Throwaway ssh-keygen probe
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/throwaway-ssh-keygen-probe.yaml
+      - throwaway/**
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows runner
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: From PowerShell
+        shell: pwsh
+        run: node throwaway/ssh-keygen-probe.mjs
+      - name: From cmd
+        if: always()
+        shell: cmd
+        run: node throwaway/ssh-keygen-probe.mjs
+      - name: From Git Bash
+        if: always()
+        shell: bash
+        run: node throwaway/ssh-keygen-probe.mjs
+
+  others:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - run: node throwaway/ssh-keygen-probe.mjs
