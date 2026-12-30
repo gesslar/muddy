@@ -1062,6 +1062,153 @@ describe("buttons", () => {
       assert.deepEqual((await readJSON(buttons(dir, "Outer", "Inner"))).map(d => d.name), ["deep"])
     })
 
+    // A toolbar with settings of its own unpacks to both: the settings in the
+    // top JSON, the buttons in a directory of its name. A build makes one
+    // toolbar of the two. Regression: the button went into the top JSON's
+    // entry, and only the names there were checked, so a second `Look` built.
+    describe("a toolbar with settings in the top JSON and buttons in a directory", () => {
+      const both = (dir, pkg, inline = undefined) => project(dir, pkg, {
+        "": [{name: "Bar", isFolder: "yes", location: "right", ...inline && {children: inline}}],
+        "Bar": [{name: "Look", commandButtonDown: "look"}],
+      })
+
+      it("puts the button with the toolbar's others, in the directory", async() => {
+        const dir = path.join(tmpDir, "add-split")
+        await both(dir, "Split")
+
+        const top = await readJSON(buttons(dir))
+        const added = await muddy(dir, "--add", "button", "--name", "Heal")
+        assert.equal(added.code, 0, added.all)
+        assert.match(added.all, /Added .*Heal.* to the toolbar .*Bar.* in .*Bar.buttons\.json/)
+
+        assert.deepEqual((await readJSON(buttons(dir, "Bar"))).map(d => d.name), ["Look", "Heal"])
+        assert.deepEqual(await readJSON(buttons(dir)), top)
+        assert.equal("children" in top[0], false)
+        assert.ok((await readdir(path.join(dir, "src", "buttons", "Bar"))).includes("Heal.lua"))
+
+        const built = await muddy(dir)
+        assert.equal(built.code, 0, `build failed: ${built.all}`)
+
+        const items = tree(await readFile(path.join(dir, "build", "Split.xml"), "utf8"))
+
+        assert.deepEqual(items.map(i => i.name), ["Bar"])
+        assert.deepEqual(find(items, "Bar").children.map(i => i.name), ["Look", "Heal"])
+        assert.equal(find(items, "Bar").location, "3")
+      })
+
+      it("refuses a name the directory already has", async() => {
+        const dir = path.join(tmpDir, "add-split")
+        const again = await muddy(dir, "--add", "button", "--name", "Look")
+
+        assert.notEqual(again.code, 0)
+        assert.match(again.all, /A button named 'Look' already exists in .*Bar.buttons\.json/)
+        assert.deepEqual((await readJSON(buttons(dir, "Bar"))).map(d => d.name), ["Look", "Heal"])
+        assert.deepEqual((await readJSON(buttons(dir)))[0].children, undefined)
+      })
+
+      it("refuses a name the top JSON's entry already has, and says where", async() => {
+        const dir = path.join(tmpDir, "add-split-inline")
+        await both(dir, "Inline", [{name: "Kept"}])
+
+        const again = await muddy(dir, "--add", "button", "--name", "Kept")
+
+        assert.notEqual(again.code, 0)
+        assert.match(again.all, /A button named 'Kept' already exists in src.buttons.buttons\.json/)
+        assert.deepEqual((await readJSON(buttons(dir, "Bar"))).map(d => d.name), ["Look"])
+      })
+
+      it("picks a name neither place has", async() => {
+        const dir = path.join(tmpDir, "add-split-names")
+
+        await project(dir, "Names", {
+          "": [{name: "Bar", isFolder: "yes", location: "right", children: [{name: "new_button_1"}]}],
+          "Bar": [{name: "new_button_2"}],
+        })
+
+        assert.equal((await muddy(dir, "--add", "button")).code, 0)
+        assert.deepEqual(
+          (await readJSON(buttons(dir, "Bar"))).map(d => d.name),
+          ["new_button_2", "new_button_3"]
+        )
+        assert.deepEqual(
+          (await readJSON(buttons(dir)))[0].children.map(d => d.name),
+          ["new_button_1"]
+        )
+      })
+
+      it("keeps to the top JSON when the directory of that name holds no buttons.json", async() => {
+        const dir = path.join(tmpDir, "add-split-empty")
+
+        await project(dir, "Empty", {"": [{name: "Bar", isFolder: "yes"}]})
+        await mkdir(path.join(dir, "src", "buttons", "Bar"), {recursive: true})
+
+        assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+        assert.deepEqual((await readJSON(buttons(dir)))[0].children.map(d => d.name), ["New"])
+        assert.equal(await exists(buttons(dir, "Bar")), false)
+      })
+
+      it("keeps to the top JSON for a toolbar no directory can be named after", async() => {
+        const dir = path.join(tmpDir, "add-split-name")
+
+        await project(dir, "Slash", {"": [{name: "Combat/Healing", isFolder: "yes"}]})
+
+        assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+        assert.deepEqual((await readJSON(buttons(dir)))[0].children.map(d => d.name), ["New"])
+      })
+
+      // "." would name the top JSON's own directory, and so the top JSON.
+      it("does not take the top JSON for the directory of a toolbar named '.'", async() => {
+        const dir = path.join(tmpDir, "add-split-dot")
+
+        await project(dir, "Dot", {"": [{name: ".", isFolder: "yes"}]})
+
+        assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+
+        const top = await readJSON(buttons(dir))
+
+        assert.deepEqual(top.map(d => d.name), ["."])
+        assert.deepEqual(top[0].children.map(d => d.name), ["New"])
+      })
+
+      it("uses the listed toolbar's own directory, not the first by name", async() => {
+        const dir = path.join(tmpDir, "add-split-own")
+
+        await project(dir, "Own", {
+          "": [{name: "Zulu", isFolder: "yes", location: "right"}],
+          "Alpha": [{name: "a"}],
+          "Zulu": [{name: "z"}],
+        })
+
+        assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+        assert.deepEqual((await readJSON(buttons(dir, "Zulu"))).map(d => d.name), ["z", "New"])
+        assert.deepEqual((await readJSON(buttons(dir, "Alpha"))).map(d => d.name), ["a"])
+      })
+
+      // The layout unpack itself writes for such a toolbar.
+      it("adds to what unpack wrote without doubling a name", async() => {
+        const dir = path.join(tmpDir, "add-split-unpack")
+        const out = path.join(tmpDir, "add-split-unpacked")
+
+        await both(dir, "Round")
+        assert.equal((await muddy(dir)).code, 0)
+
+        const unpacked = await muddy(
+          "unpack", path.join(dir, "build", "Round.mpackage"), out, "--no-helper"
+        )
+        assert.equal(unpacked.code, 0, unpacked.all)
+
+        assert.notEqual((await muddy(out, "--add", "button", "--name", "Look")).code, 0)
+        assert.equal((await muddy(out, "--add", "button", "--name", "Heal")).code, 0)
+
+        const rebuilt = await muddy(out)
+        assert.equal(rebuilt.code, 0, `rebuild failed: ${rebuilt.all}`)
+
+        const items = tree(await readFile(path.join(out, "build", "Round.xml"), "utf8"))
+
+        assert.deepEqual(find(items, "Bar").children.map(i => i.name), ["Look", "Heal"])
+      })
+    })
+
     it("still makes a toolbar when the project has none of either kind", async() => {
       const dir = path.join(tmpDir, "add-none")
 

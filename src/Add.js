@@ -44,13 +44,21 @@ export default class Add {
     // Mudlet draws a top-level folder as a toolbar of the buttons inside it,
     // and nothing for a button on its own. So a button goes onto the project's
     // first toolbar, which is made if there is none, as Mudlet's editor does.
-    // A toolbar is a folder in the top JSON, or a directory beside it.
+    // A toolbar is a folder in the top JSON, or a directory beside it. It can
+    // be both: its settings in the top JSON and its buttons in a directory of
+    // its name, which a build makes one toolbar of. That is how unpack writes
+    // a toolbar with settings of its own, and its buttons go in the directory.
     const listed = type === "button"
       ? topEntries.find(e => e?.isFolder === "yes" || e?.isFolder === true)
       : null
-    const housed = type === "button" && !listed
-      ? await this.#firstToolbarDirectory(typeDir, jsonFileName)
+    const beside = listed && FileSystem.sane(listed.name ?? "")
+      ? typeDir.getDirectory(listed.name).getFile(jsonFileName)
       : null
+    const housed = type !== "button"
+      ? null
+      : listed
+        ? await beside?.exists ? beside : null
+        : await this.#firstToolbarDirectory(typeDir, jsonFileName)
     const toolbar = type === "button" && !housed
       ? listed ?? {...TOOLBAR, children: []}
       : null
@@ -65,7 +73,12 @@ export default class Add {
     const entries = housed ? await housed.loadData() : topEntries
     const siblings = toolbar ? toolbar.children : entries
     const toolbarName = housed ? homeDir.name : toolbar?.name
-    const resolvedName = name || this.#tempName(type, siblings)
+
+    // A toolbar in both places has buttons in both, and one name covers them.
+    const inline = housed && Array.isArray(listed?.children)
+      ? listed.children
+      : []
+    const resolvedName = name || this.#tempName(type, [...siblings, ...inline])
 
     // Add is interactive, so reject a name that can't be a portable filename and
     // let the author choose a better one — rather than silently mangling it into
@@ -80,8 +93,13 @@ export default class Add {
       process.exit(1)
     }
 
-    if(siblings.some(e => e.name === resolvedName)) {
-      glog.error(`A ${type} named '${resolvedName}' already exists in ${jsonFile.relativeTo(cwd)}.`)
+    const named = e => e?.name === resolvedName
+    const holder = siblings.some(named)
+      ? jsonFile
+      : inline.some(named) ? topFile : null
+
+    if(holder) {
+      glog.error(`A ${type} named '${resolvedName}' already exists in ${holder.relativeTo(cwd)}.`)
       process.exit(1)
     }
 
