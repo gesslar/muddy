@@ -1,5 +1,5 @@
 import c from "@gesslar/colours"
-import {Valid} from "@gesslar/toolkit"
+import {Sass, Valid} from "@gesslar/toolkit"
 import process from "node:process"
 
 import Signature from "./Signature.js"
@@ -34,38 +34,14 @@ export default class Verify {
     Valid.type(mpackageFile, "FileObject")
     Valid.type(glog, "Glog")
 
+    if(options?.json)
+      return await this.#signerJson(mpackageFile)
+
     const verdict = await Signature.verify(
       mpackageFile, null, null, {named: true}
     )
     const name = mpackageFile.name
-    const address = verdict.publicKeyUrl
-    const host = address === null ? null : new URL(address).host
-    const intact = verdict.signature === "good"
-      && verdict.manifestProblem === null
-      && [
-        verdict.changed, verdict.missing, verdict.unlisted, verdict.duplicated,
-      ].every(list => list.length === 0)
-    const holds = intact && (address === null || verdict.listing === "listed")
-
-    if(options?.json) {
-      // Whether the key is listed is only known once the address was read.
-      const listed = {listed: true, unlisted: false}[verdict.listing] ?? null
-
-      process.stdout.write(JSON.stringify({
-        file: name,
-        signed: verdict.signed,
-        intact,
-        fingerprint: verdict.signer?.fingerprint ?? null,
-        keyType: verdict.signer?.type ?? null,
-        publicKeyUrl: address,
-        publicKeyHost: host,
-        listed,
-        listedFingerprints: verdict.listedFingerprints,
-        errorMessage: holds ? null : this.#whyNot(verdict),
-      }, null, 2) + "\n")
-
-      return holds
-    }
+    const {intact, holds, address, host} = this.#judge(verdict)
 
     if(!verdict.signed) {
       glog.error(c`{<B}${name}{B>} is not signed.`)
@@ -163,6 +139,86 @@ export default class Verify {
       glog.error(c`{<B}${name}{B>} is NOT verified.`)
 
     return verdict.ok
+  }
+
+  /**
+   * Weighs a verdict the way `signer` does: is the package intact, and does
+   * what it says of its key hold.
+   *
+   * @param {Verdict} verdict - What was found
+   * @returns {{intact: boolean, holds: boolean, address: string|null, host: string|null}} The judgement
+   */
+  #judge(verdict) {
+    const address = verdict.publicKeyUrl
+    const intact = verdict.signature === "good"
+      && verdict.manifestProblem === null
+      && [
+        verdict.changed, verdict.missing, verdict.unlisted, verdict.duplicated,
+      ].every(list => list.length === 0)
+
+    return {
+      intact,
+      holds: intact && (address === null || verdict.listing === "listed"),
+      address,
+      host: address === null ? null : new URL(address).host,
+    }
+  }
+
+  /**
+   * The `signer --json` report. Whatever happens, it prints one JSON object
+   * and nothing else, so a script never has to read anything but JSON.
+   *
+   * @param {FileObject} mpackageFile - The package to report on
+   * @returns {Promise<boolean>} True when the package is intact and everything it says of itself holds
+   */
+  async #signerJson(mpackageFile) {
+    // Null stands for "could not find out", which is every answer until the
+    // package has been read.
+    const report = {
+      file: mpackageFile.name,
+      signed: null,
+      intact: null,
+      fingerprint: null,
+      keyType: null,
+      publicKeyUrl: null,
+      publicKeyHost: null,
+      listed: null,
+      listedFingerprints: [],
+      errorMessage: null,
+    }
+    let holds = false
+
+    try {
+      if(!await mpackageFile.exists)
+        throw Sass.new(`No such mpackage '${mpackageFile.path}'.`)
+
+      const verdict = await Signature.verify(
+        mpackageFile, null, null, {named: true}
+      )
+      const judgement = this.#judge(verdict)
+
+      holds = judgement.holds
+
+      Object.assign(report, {
+        signed: verdict.signed,
+        intact: judgement.intact,
+        fingerprint: verdict.signer?.fingerprint ?? null,
+        keyType: verdict.signer?.type ?? null,
+        publicKeyUrl: judgement.address,
+        publicKeyHost: judgement.host,
+        // Whether the key is listed is only known once the address was read.
+        listed: {listed: true, unlisted: false}[verdict.listing] ?? null,
+        listedFingerprints: verdict.listedFingerprints,
+        errorMessage: holds ? null : this.#whyNot(verdict),
+      })
+    } catch(error) {
+      // A Sass carries the story from the outside in, ending at the cause.
+      report.errorMessage = error.trace?.join(" ") ?? error.message
+    }
+
+    process.stdout.write(JSON.stringify(report, null, 2) + "\n")
+
+    return holds
   }
 
   /**

@@ -292,9 +292,10 @@ muddy verify MyPackage.mpackage --public-key-url https://example.org/keys.pub
 ```
 
 `verify` fetches that page and passes the package only when the key that signed
-it is one of the keys listed there. The address must be `https://`, and like
-the fingerprint it has to come from you: an address you recognise as the
-publisher's. Given both options, both must hold.
+it is one of the keys listed there. The address must be `https://`, and so must
+every address it redirects through. Like the fingerprint, it has to come from
+you: an address you recognise as the publisher's. Given both options, both must
+hold.
 
 #### See who signed a package
 
@@ -342,8 +343,10 @@ muddy signer MyPackage.mpackage --json
 
 `errorMessage` is `null` exactly when the command exits with `0`. Otherwise it
 says in a sentence what is wrong, such as "The address the package names could
-not be read. The server answered 404." `listed` is `null` when muddy could not
-find out: the package names no address, or the address could not be read.
+not be read. The server answered 404." A `null` anywhere else means muddy could
+not find out. `listed` is `null` when the package names no address or the
+address could not be read, and `signed` and `intact` are `null` when the file
+could not be read as a package at all.
 
 A script that reads `publicKeyUrl` here and hands it straight back to `verify`
 has checked nothing, since a forger's package names the forger's address.

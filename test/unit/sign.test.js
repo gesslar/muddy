@@ -31,21 +31,27 @@ const env = {...process.env, SSH_ASKPASS_REQUIRE: "never"}
 delete env.SSH_AUTH_SOCK
 
 // Stands in for the network: answers each address in MUDDY_TEST_PAGES with the
-// page given for it, and fails the way a missing host does for any other.
+// page given for it, and fails the way a missing host does for any other. Like
+// a server, it answers a redirect with the redirect and follows nothing. A
+// page marked endless never stops sending.
 const WEB = `data:text/javascript,${encodeURIComponent(`
   const pages = JSON.parse(process.env.MUDDY_TEST_PAGES)
+  const chunk = new TextEncoder().encode("x".repeat(65536))
 
-  globalThis.fetch = async address => {
+  globalThis.fetch = async(address, options) => {
     const page = pages[String(address)]
+
+    if(options?.redirect !== "manual")
+      throw new TypeError("This stand-in follows no redirects.")
 
     if(!page)
       throw new TypeError("fetch failed", {cause: new Error("getaddrinfo ENOTFOUND")})
 
-    const response = new Response(page.body ?? "", {status: page.status ?? 200})
+    const body = page.endless
+      ? new ReadableStream({pull: controller => controller.enqueue(chunk)})
+      : page.body ?? ""
 
-    Object.defineProperty(response, "url", {value: page.url ?? String(address)})
-
-    return response
+    return new Response(body, {status: page.status ?? 200, headers: page.headers})
   }
 `)}`
 
@@ -54,7 +60,7 @@ const WEB = `data:text/javascript,${encodeURIComponent(`
  * colour codes removed.
  *
  * @param {string[]} args - CLI arguments
- * @param {Record<string, {body?: string, status?: number, url?: string}>} [pages] - What the web answers, by address. Given, the CLI reaches no real network
+ * @param {Record<string, {body?: string, status?: number, headers?: Record<string, string>, endless?: boolean}>} [pages] - What the web answers, by address. Given, the CLI reaches no real network
  * @returns {Promise<{code: number, output: string}>}
  */
 async function run(args, pages) {
@@ -704,14 +710,72 @@ describe("package signing", {skip: noSshKeygen}, () => {
         assert.match(output, /could not be read\. It lists no public keys/)
       })
 
-      it("fails when the address leads somewhere that is not https://", async() => {
+      /**
+       * A page that sends whoever asks on to another address.
+       *
+       * @param {string} location - Where it sends them
+       * @returns {{status: number, headers: {location: string}}} The page
+       */
+      const redirect = location => ({status: 302, headers: {location}})
+
+      it("follows a redirect to another https:// address", async() => {
+        const {code, output} = await run(["verify", signed, "--public-key-url", url], {
+          [url]: redirect("https://cdn.example.org/keys.pub"),
+          "https://cdn.example.org/keys.pub": {body: `${publisherKey}\n`},
+        })
+
+        assert.equal(code, 0, output)
+      })
+
+      it("follows a redirect given as a path", async() => {
+        const {code, output} = await run(["verify", signed, "--public-key-url", url], {
+          [url]: redirect("/moved/keys.pub"),
+          "https://example.org/moved/keys.pub": {body: `${publisherKey}\n`},
+        })
+
+        assert.equal(code, 0, output)
+      })
+
+      it("fails when the address redirects to one that is not https://", async() => {
+        const {code, output} = await run(["verify", signed, "--public-key-url", url], {
+          [url]: redirect("http://example.org/keys.pub"),
+          "http://example.org/keys.pub": {body: `${publisherKey}\n`},
+        })
+
+        assert.notEqual(code, 0, output)
+        assert.match(output, /redirects to 'http:\/\/example\.org\/keys\.pub', which is not an https:\/\/ address/)
+      })
+
+      it("fails when a redirect leaves https:// and comes back", async() => {
+        const {code, output} = await run(["verify", signed, "--public-key-url", url], {
+          [url]: redirect("https://one.example.org/keys.pub"),
+          "https://one.example.org/keys.pub": redirect("http://two.example.org/keys.pub"),
+          "http://two.example.org/keys.pub": redirect("https://three.example.org/keys.pub"),
+          "https://three.example.org/keys.pub": {body: `${publisherKey}\n`},
+        })
+
+        assert.notEqual(code, 0, output)
+        assert.match(output, /redirects to 'http:\/\/two\.example\.org\/keys\.pub'/)
+      })
+
+      it("fails when the address redirects without end", async() => {
+        const {code, output} = await run(["verify", signed, "--public-key-url", url], {
+          [url]: redirect("https://example.org/again.pub"),
+          "https://example.org/again.pub": redirect(url),
+        })
+
+        assert.notEqual(code, 0, output)
+        assert.match(output, /could not be read\. It redirects more than 5 times/)
+      })
+
+      it("stops reading a page that is far larger than a list of keys", async() => {
+        // The page never ends, so only stopping at the limit gives this answer.
         const {code, output} = await run(
-          ["verify", signed, "--public-key-url", url],
-          {[url]: {body: publisherKey, url: "http://example.org/keys.pub"}}
+          ["verify", signed, "--public-key-url", url], {[url]: {endless: true}}
         )
 
         assert.notEqual(code, 0, output)
-        assert.match(output, /which is not an https:\/\/ address/)
+        assert.match(output, /could not be read\. It is far larger than a list of keys/)
       })
 
       it("rejects an address that is not https://", async() => {
@@ -999,6 +1063,25 @@ describe("package signing", {skip: noSshKeygen}, () => {
       assert.notEqual(unsigned.code, 0)
       assert.equal(unsigned.report.signed, false)
       assert.equal(unsigned.report.errorMessage, "The package is not signed.")
+    })
+
+    it("answers in JSON when the package cannot be read at all", async() => {
+      const missing = await report(path.join(tmpDir, "no-such.mpackage"), {})
+
+      assert.notEqual(missing.code, 0)
+      assert.equal(missing.report.signed, null)
+      assert.equal(missing.report.intact, null)
+      assert.match(missing.report.errorMessage, /^No such mpackage /)
+
+      const notOne = path.join(tmpDir, "not-a-package.mpackage")
+
+      await writeFile(notOne, "this is not a zip file\n")
+
+      const unreadable = await report(notOne, {})
+
+      assert.notEqual(unreadable.code, 0)
+      assert.equal(unreadable.report.signed, null)
+      assert.match(unreadable.report.errorMessage, /^Reading not-a-package\.mpackage as a package\./)
     })
 
     it("leaves listed empty in JSON when the package names no address", async() => {

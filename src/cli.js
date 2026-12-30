@@ -233,7 +233,9 @@ void (async() => {
 
       const mpackageFile = new FileObject(mpackage, new DirectoryObject("."))
 
-      if(!await mpackageFile.exists) {
+      // With --json the report itself says the file is missing, so that a
+      // script reads JSON whatever happens.
+      if(!options.json && !await mpackageFile.exists) {
         glog.error(`No such mpackage '${mpackage}'.`)
         process.exit(1)
       }

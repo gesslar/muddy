@@ -44,6 +44,7 @@
     "src/Add.js",
     "src/Generate.js",
     "src/Unpack.js",
+    "src/Verify.js",
     "src/Version.js",
     "src/Watch.js"
   ]

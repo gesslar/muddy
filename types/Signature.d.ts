@@ -155,10 +155,12 @@ export default class Signature {
      */
     static PATIENCE: number;
     /**
-     * The most a list of published keys may hold, in characters. A real one is a
-     * few hundred per key.
+     * The most a list of published keys may hold, in bytes. A real one is a few
+     * hundred per key.
      */
     static LISTING_LIMIT: number;
+    /** How many redirects are followed on the way to a list of published keys. */
+    static REDIRECT_LIMIT: number;
     /**
      * Reads an SSH key fingerprint as typed, with or without its `SHA256:`
      * prefix.

@@ -91,10 +91,16 @@ export default class Signature {
   static PATIENCE = 20_000
 
   /**
-   * The most a list of published keys may hold, in characters. A real one is a
-   * few hundred per key.
+   * The most a list of published keys may hold, in bytes. A real one is a few
+   * hundred per key.
    */
   static LISTING_LIMIT = 1024 * 1024
+
+  /** How many redirects are followed on the way to a list of published keys. */
+  static REDIRECT_LIMIT = 5
+
+  /** The answers that send a request on to another address. */
+  static #REDIRECTS = new Set([301, 302, 303, 307, 308])
 
   /**
    * Reads an SSH key fingerprint as typed, with or without its `SHA256:`
@@ -575,20 +581,45 @@ export default class Signature {
    */
   static async #publishedKeys(url) {
     const unreadable = problem => ({fingerprints: null, problem})
-    let text
+    const signal = AbortSignal.timeout(Signature.PATIENCE)
+    let address = url
+    let text = null
 
     try {
-      const response = await fetch(url, {
-        signal: AbortSignal.timeout(Signature.PATIENCE),
-      })
+      // Redirects are followed here, one at a time, so that every address is
+      // seen before anything is asked of it. Left to fetch, a chain that
+      // leaves https:// and comes back would look like any other.
+      for(let hop = 0; text === null; hop++) {
+        const response = await fetch(address, {redirect: "manual", signal})
+        const location = response.headers.get("location")
 
-      if(!response.url.startsWith("https://"))
-        return unreadable(`It redirects to '${response.url}', which is not an https:// address.`)
+        if(Signature.#REDIRECTS.has(response.status) && location) {
+          await response.body?.cancel()
 
-      if(!response.ok)
-        return unreadable(`The server answered ${response.status}.`)
+          if(hop === Signature.REDIRECT_LIMIT)
+            return unreadable(`It redirects more than ${Signature.REDIRECT_LIMIT} times.`)
 
-      text = await response.text()
+          const next = URL.parse(location, address)
+
+          if(next?.protocol !== "https:")
+            return unreadable(`It redirects to '${location}', which is not an https:// address.`)
+
+          address = next.href
+
+          continue
+        }
+
+        if(!response.ok) {
+          await response.body?.cancel()
+
+          return unreadable(`The server answered ${response.status}.`)
+        }
+
+        text = await Signature.#readUpTo(response, Signature.LISTING_LIMIT)
+
+        if(text === null)
+          return unreadable(`It is far larger than a list of keys.`)
+      }
     } catch(error) {
       return unreadable(
         error.name === "TimeoutError"
@@ -597,15 +628,47 @@ export default class Signature {
       )
     }
 
-    if(text.length > Signature.LISTING_LIMIT)
-      return unreadable(`It is far larger than a list of keys.`)
-
     const fingerprints = Signature.#readKeyList(text)
 
     if(fingerprints.size === 0)
       return unreadable(`It lists no public keys.`)
 
     return {fingerprints, problem: null}
+  }
+
+  /**
+   * Reads a response's text, giving up as soon as it runs past a limit, so
+   * that a page of any size costs no more memory than the limit.
+   *
+   * @param {Response} response - The response to read
+   * @param {number} limit - The most bytes to accept
+   * @returns {Promise<string|null>} The text, or null if there was more than the limit
+   */
+  static async #readUpTo(response, limit) {
+    if(!response.body)
+      return ""
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let text = ""
+    let size = 0
+
+    for(;;) {
+      const {done, value} = await reader.read()
+
+      if(done)
+        return text + decoder.decode()
+
+      size += value.byteLength
+
+      if(size > limit) {
+        await reader.cancel()
+
+        return null
+      }
+
+      text += decoder.decode(value, {stream: true})
+    }
   }
 
   /**
