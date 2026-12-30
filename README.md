@@ -336,9 +336,14 @@ muddy signer MyPackage.mpackage --json
   "publicKeyHost": "example.org",
   "listed": true,
   "listedFingerprints": ["SHA256:Lz7OAUFOXcr3bM77ZlxiRcXyPyxzMbeqPmmTcRN7Jgk"],
-  "detail": null
+  "errorMessage": null
 }
 ```
+
+`errorMessage` is `null` exactly when the command exits with `0`. Otherwise it
+says in a sentence what is wrong, such as "The address the package names could
+not be read. The server answered 404." `listed` is `null` when muddy could not
+find out: the package names no address, or the address could not be read.
 
 A script that reads `publicKeyUrl` here and hands it straight back to `verify`
 has checked nothing, since a forger's package names the forger's address.

@@ -48,6 +48,9 @@ export default class Verify {
     const holds = intact && (address === null || verdict.listing === "listed")
 
     if(options?.json) {
+      // Whether the key is listed is only known once the address was read.
+      const listed = {listed: true, unlisted: false}[verdict.listing] ?? null
+
       process.stdout.write(JSON.stringify({
         file: name,
         signed: verdict.signed,
@@ -56,11 +59,9 @@ export default class Verify {
         keyType: verdict.signer?.type ?? null,
         publicKeyUrl: address,
         publicKeyHost: host,
-        listed: verdict.listing === "unchecked"
-          ? null
-          : verdict.listing === "listed",
+        listed,
         listedFingerprints: verdict.listedFingerprints,
-        detail: verdict.listingDetail,
+        errorMessage: holds ? null : this.#whyNot(verdict),
       }, null, 2) + "\n")
 
       return holds
@@ -162,6 +163,44 @@ export default class Verify {
       glog.error(c`{<B}${name}{B>} is NOT verified.`)
 
     return verdict.ok
+  }
+
+  /**
+   * Says in one sentence why a package did not come through `signer` clean,
+   * naming the first thing that is wrong.
+   *
+   * @param {Verdict} verdict - What was found
+   * @returns {string} The reason
+   */
+  #whyNot(verdict) {
+    if(!verdict.signed)
+      return `The package is not signed.`
+
+    if(verdict.incomplete.length > 0)
+      return `The signature is incomplete. Missing: ${verdict.incomplete.join(", ")}`
+
+    if(verdict.signature === "bad")
+      return `The signature does not match the manifest.`
+
+    if(verdict.signature !== "good")
+      return `The signature cannot be used. ${verdict.signatureDetail}`
+
+    if(verdict.manifestProblem)
+      return verdict.manifestProblem
+
+    const files = [
+      verdict.changed, verdict.missing, verdict.unlisted, verdict.duplicated,
+    ].reduce((count, list) => count + list.length, 0)
+
+    if(files > 0)
+      return files === 1
+        ? `1 file does not match the manifest.`
+        : `${files} files do not match the manifest.`
+
+    if(verdict.listing === "unlisted")
+      return `The address the package names does not list its signing key.`
+
+    return `The address the package names could not be read. ${verdict.listingDetail}`
   }
 
   /**

@@ -950,7 +950,7 @@ describe("package signing", {skip: noSshKeygen}, () => {
         publicKeyHost: "keys.example.org",
         listed: true,
         listedFingerprints: [await fingerprintOf(otherKey), fingerprint],
-        detail: null,
+        errorMessage: null,
       })
     })
 
@@ -962,6 +962,43 @@ describe("package signing", {skip: noSshKeygen}, () => {
       assert.notEqual(code, 0)
       assert.equal(found.listed, false)
       assert.deepEqual(found.listedFingerprints, [await fingerprintOf(otherKey)])
+      assert.equal(found.errorMessage, "The address the package names does not list its signing key.")
+    })
+
+    it("says in JSON that it could not find out, when the address cannot be read", async() => {
+      const {code, report: found} = await report(named, {[url]: {status: 404}})
+
+      assert.notEqual(code, 0)
+      assert.equal(found.listed, null)
+      assert.equal(
+        found.errorMessage,
+        "The address the package names could not be read. The server answered 404."
+      )
+    })
+
+    it("gives a reason in JSON whenever it exits non-zero", async() => {
+      const edited = path.join(tmpDir, "addressed-edited-json.mpackage")
+      const zip = new AdmZip(named)
+
+      zip.updateFile("config.lua", Buffer.from("-- changed\n"))
+      zip.writeZip(edited)
+
+      const changed = await report(edited, {[url]: {body: `${publisherKey}\n`}})
+
+      assert.notEqual(changed.code, 0)
+      assert.equal(changed.report.intact, false)
+      assert.equal(changed.report.errorMessage, "1 file does not match the manifest.")
+
+      const dir = await makeProject("BareJson")
+      const built = await run([dir])
+
+      assert.equal(built.code, 0, built.output)
+
+      const unsigned = await report(path.join(dir, "build", "BareJson.mpackage"), {})
+
+      assert.notEqual(unsigned.code, 0)
+      assert.equal(unsigned.report.signed, false)
+      assert.equal(unsigned.report.errorMessage, "The package is not signed.")
     })
 
     it("leaves listed empty in JSON when the package names no address", async() => {
@@ -970,6 +1007,7 @@ describe("package signing", {skip: noSshKeygen}, () => {
       assert.equal(code, 0)
       assert.equal(found.publicKeyUrl, null)
       assert.equal(found.listed, null)
+      assert.equal(found.errorMessage, null)
       assert.equal(found.fingerprint, fingerprint)
     })
   })
