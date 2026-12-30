@@ -10,9 +10,33 @@ export declare const PATTERN_TYPES: Readonly<{
     prompt: 7;
 }>;
 export declare const PATTERN_TYPE_NAMES: readonly string[];
+/**
+ * Writes a colour pattern the way Mudlet holds it, numbers padded to three
+ * digits as Mudlet pads them (TTrigger::createColorPatternText).
+ *
+ * @param {string} pattern - The pattern text, in any spelling.
+ * @returns {string | null} The stored spelling, e.g. "ANSI_COLORS_F{002}_B{000}",
+ *   or null when the text is not a colour pattern.
+ */
+export declare function storedColorPattern(pattern: string): string | null;
+/**
+ * Writes a colour pattern the way an author does: "<fg>,<bg>". The inverse of
+ * {@link storedColorPattern}, used when unpacking.
+ *
+ * @param {string} pattern - The pattern text, in any spelling.
+ * @returns {string | null} The friendly spelling, e.g. "2,0", or null when the
+ *   text is not a colour pattern.
+ */
+export declare function friendlyColorPattern(pattern: string): string | null;
 export default class Trigger extends MudletModule {
     #private;
-    constructor(object?: {});
+    /**
+     * Creates a trigger.
+     *
+     * @param {object} [object] - The definition, as written in triggers.json.
+     * @param {import("@gesslar/toolkit").Glog} [glog] - Logger for warnings.
+     */
+    constructor(object?: object, glog?: import("@gesslar/toolkit").Glog);
     get triggerType(): any;
     get conditonLineDelta(): any;
     get mStayOpen(): any;

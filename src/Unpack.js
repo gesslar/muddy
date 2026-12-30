@@ -17,7 +17,7 @@ import {
   KEY_UNKNOWN,
 } from "./modules/KeyCode.js"
 import Mfile from "./modules/Mfile.js"
-import {PATTERN_TYPE_NAMES} from "./modules/Trigger.js"
+import {friendlyColorPattern, PATTERN_TYPE_NAMES} from "./modules/Trigger.js"
 import Type from "./Type.js"
 
 /**
@@ -840,11 +840,28 @@ export default class Unpack {
         if(command)
           definition.command = command
 
+        const keyCode = parseInt(text(node.keyCode), 10)
+        const keyModifier = parseInt(text(node.keyModifier), 10)
+
+        // Mudlet takes a code below zero, or past Qt's last key, for no key
+        // at all, and its older versions wrote -1 for every key folder.
+        const bound = keyCode > 0 && keyCode < KEY_UNKNOWN
+        const modifier = keyModifier > 0 ? keyModifier : 0
+
         definition.keys = this.#reverseKeys(
-          parseInt(text(node.keyCode), 10),
-          parseInt(text(node.keyModifier), 10),
-          definition.name
+          bound ? keyCode : 0, modifier, definition.name
         )
+
+        // A key with no name still has its codes, and so does a modifier with
+        // none. Kept as they are, they rebuild to the same binding.
+        const unnamed = KEY_MODIFIER_NAMES
+          .reduce((rest, [bit]) => rest & ~bit, modifier)
+
+        if(bound && definition.keys === "")
+          definition.keyCode = String(keyCode)
+
+        if(bound && (definition.keys === "" || unnamed !== 0))
+          definition.keyModifier = String(modifier)
 
         break
       }
@@ -871,10 +888,17 @@ export default class Unpack {
     const codes = listOf(node.regexCodeList, "string")
     const props = listOf(node.regexCodePropertyList, "integer")
 
-    definition.patterns = codes.map((pattern, i) => ({
-      pattern,
-      type: PATTERN_TYPE_NAMES[parseInt(props[i], 10)] ?? "substring",
-    }))
+    definition.patterns = codes.map((stored, i) => {
+      const type = PATTERN_TYPE_NAMES[parseInt(props[i], 10)] ?? "substring"
+
+      // A colour comes back as the "<fg>,<bg>" an author writes. One Mudlet
+      // would not read is kept as found, so nothing is lost on the way.
+      const pattern = type === "color"
+        ? friendlyColorPattern(stored) ?? stored
+        : stored
+
+      return {pattern, type}
+    })
 
     const command = text(node.mCommand)
 
@@ -934,7 +958,8 @@ export default class Unpack {
     if(!name) {
       glog.warn(
         `Key '${ownerName}' is bound to key code 0x${keyCode.toString(16)}, `+
-        `which has no name muddy knows — its chord was left empty.`
+        `which has no name muddy knows — its chord was left empty, and its `+
+        `codes were kept as keyCode and keyModifier.`
       )
 
       return ""

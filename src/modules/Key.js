@@ -101,6 +101,45 @@ const parseKeys = (chord, ownerName, glog) => {
   return {keyCode, keyModifier}
 }
 
+/**
+ * The most each code can be. Mudlet takes a key code past Qt's last one
+ * (Key_unknown) for no key at all, and reads both numbers as 32-bit integers.
+ */
+const CODE_LIMITS = Object.freeze({
+  keyCode: KEY_UNKNOWN,
+  keyModifier: 0x7fffffff,
+})
+
+/**
+ * Reads a Qt code an author gave outright, as `keyCode` or `keyModifier`.
+ *
+ * @param {object} object - The raw definition object.
+ * @param {string} field - The field to read, "keyCode" or "keyModifier".
+ * @returns {number | null} The code, or null when the field was left out.
+ */
+const givenCode = (object, field) => {
+  const raw = object[field]
+
+  if(raw === undefined || raw === null || raw === "")
+    return null
+
+  // A number, or the string of digits JSON may carry one as. Number() alone
+  // would also take "1e1", "0x10" and " 5 ".
+  const value = typeof raw === "number"
+    ? raw
+    : typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN
+
+  const max = CODE_LIMITS[field]
+
+  Valid.assert(
+    Number.isSafeInteger(value) && value >= 0 && value <= max,
+    `Key '${object.name}' ${field} must be a whole number from 0 to ${max}, `+
+    `the code Mudlet stores.`
+  )
+
+  return value
+}
+
 export default class Key extends MudletModule {
   #meta = new Map()
 
@@ -114,6 +153,10 @@ export default class Key extends MudletModule {
    *   Alt/Opt/Option).
    * @param {string} [object.command] - Literal command to send when the
    *   key fires (only used when `script` is empty).
+   * @param {number | string} [object.keyCode] - The Qt key code, given
+   *   outright. Stands in for the key `keys` names.
+   * @param {number | string} [object.keyModifier] - The Qt modifier bitmask,
+   *   given outright. Stands in for the modifiers `keys` names.
    * @param {object} glog - Logger instance used for chord diagnostics
    */
   constructor(object={}, glog) {
@@ -155,13 +198,37 @@ export default class Key extends MudletModule {
       }
     }
 
+    // A code given outright stands in for the chord: it is how a binding to a
+    // key with no name is written. With a key code and no chord there is
+    // nothing to parse, and nothing to warn about.
+    const given = {
+      keyCode: givenCode(object, "keyCode"),
+      keyModifier: givenCode(object, "keyModifier"),
+    }
+
     // Auto-wrap folder case: match Mudlet's TKey defaults so round-tripping
     // produces the same bytes Mudlet's own exporter writes. TKey.h:90-91:
     //   mKeyCode     = Qt::Key_unknown (0x01FFFFFF = 33554431)
     //   mKeyModifier = Qt::NoModifier  (0)
-    const {keyCode, keyModifier} = this.isFolder === "yes" && keys === ""
+    const parsed = this.isFolder === "yes" && keys === ""
       ? {keyCode: KEY_UNKNOWN, keyModifier: 0}
-      : parseKeys(keys, this.name, glog)
+      : keys === "" && given.keyCode !== null
+        ? {keyCode: 0, keyModifier: 0}
+        : parseKeys(keys, this.name, glog)
+
+    const keyCode = given.keyCode ?? parsed.keyCode
+    const keyModifier = given.keyModifier ?? parsed.keyModifier
+
+    // A code given outright can still be no key: zero, or Qt's "unknown".
+    if(
+      this.isFolder !== "yes" && given.keyCode !== null &&
+      (keyCode === 0 || keyCode === KEY_UNKNOWN)
+    ) {
+      glog.warn(
+        `Key '${this.name}' keyCode ${keyCode} is no key — Mudlet will `+
+        `show the binding as having none, and it will not fire.`
+      )
+    }
 
     this.#meta.set("command", command)
     this.#meta.set("keys", keys)
