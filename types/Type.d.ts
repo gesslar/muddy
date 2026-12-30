@@ -28,6 +28,14 @@ declare const _default: {
      */
     TO_SINGLE: Readonly<Record<string, string>>;
     /**
+     * Mapping from plural module type names to Mudlet's name for the type's
+     * element, which its folder (`<name>Group`), its package (`<name>Package`) and
+     * its class are all named after.
+     *
+     * @type {Readonly<Record<string, string>>}
+     */
+    ELEMENT: Readonly<Record<string, string>>;
+    /**
      * Mapping from plural module type names to their class constructors.
      *
      * @type {Readonly<Record<string, Function>>}

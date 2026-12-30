@@ -4,6 +4,9 @@ import {DirectoryObject, FileSystem} from "@gesslar/toolkit"
 import Lua from "./Lua.js"
 import Type from "./Type.js"
 
+/** The toolbar a project's first button is given. */
+const TOOLBAR = Object.freeze({name: "Toolbar", isActive: "yes", isFolder: "yes"})
+
 /**
  * Handles adding new Mudlet modules (scripts, aliases, triggers, etc.)
  * to an existing muddy project.
@@ -14,7 +17,7 @@ export default class Add {
    *
    * @param {DirectoryObject} cwd - The project directory.
    * @param {import("@gesslar/toolkit").Glog} glog - Logger instance.
-   * @param {string} type - The singular module type (alias, key, script, timer, trigger).
+   * @param {string} type - The singular module type (alias, button, key, script, timer, trigger).
    * @param {string} [name] - Optional name for the new module.
    * @returns {Promise<void>}
    */
@@ -35,14 +38,47 @@ export default class Add {
     await typeDir.assureExists({recursive: true})
 
     const jsonFileName = Type.FILES[plural]
-    const jsonFile = typeDir.getFile(jsonFileName)
+    const topFile = typeDir.getFile(jsonFileName)
+    const topEntries = await topFile.exists ? await topFile.loadData() : []
 
-    let entries = []
-    if(await jsonFile.exists) {
-      entries = await jsonFile.loadData()
-    }
+    // Mudlet draws a top-level folder as a toolbar of the buttons inside it,
+    // and nothing for a button on its own. So a button goes onto the project's
+    // first toolbar, which is made if there is none, as Mudlet's editor does.
+    // A toolbar is a folder in the top JSON, or a directory beside it. It can
+    // be both: its settings in the top JSON and its buttons in a directory of
+    // its name, which a build makes one toolbar of. That is how unpack writes
+    // a toolbar with settings of its own, and its buttons go in the directory.
+    const listed = type === "button"
+      ? topEntries.find(e => e?.isFolder === "yes" || e?.isFolder === true)
+      : null
+    const beside = listed && FileSystem.sane(listed.name ?? "")
+      ? typeDir.getDirectory(listed.name).getFile(jsonFileName)
+      : null
+    const housed = type !== "button"
+      ? null
+      : listed
+        ? await beside?.exists ? beside : null
+        : await this.#firstToolbarDirectory(typeDir, jsonFileName)
+    const toolbar = type === "button" && !housed
+      ? listed ?? {...TOOLBAR, children: []}
+      : null
 
-    const resolvedName = name || this.#tempName(type, entries)
+    if(toolbar && !Array.isArray(toolbar.children))
+      toolbar.children = []
+
+    // Where the entry and its .lua go: a directory toolbar's own JSON, or the
+    // top one.
+    const homeDir = housed ? housed.parent : typeDir
+    const jsonFile = housed ?? topFile
+    const entries = housed ? await housed.loadData() : topEntries
+    const siblings = toolbar ? toolbar.children : entries
+    const toolbarName = housed ? homeDir.name : toolbar?.name
+
+    // A toolbar in both places has buttons in both, and one name covers them.
+    const inline = housed && Array.isArray(listed?.children)
+      ? listed.children
+      : []
+    const resolvedName = name || this.#tempName(type, [...siblings, ...inline])
 
     // Add is interactive, so reject a name that can't be a portable filename and
     // let the author choose a better one — rather than silently mangling it into
@@ -57,14 +93,19 @@ export default class Add {
       process.exit(1)
     }
 
-    if(entries.some(e => e.name === resolvedName)) {
-      glog.error(`A ${type} named '${resolvedName}' already exists in ${jsonFile.relativeTo(cwd)}.`)
+    const named = e => e?.name === resolvedName
+    const holder = siblings.some(named)
+      ? jsonFile
+      : inline.some(named) ? topFile : null
+
+    if(holder) {
+      glog.error(`A ${type} named '${resolvedName}' already exists in ${holder.relativeTo(cwd)}.`)
       process.exit(1)
     }
 
     // Name the .lua the same way the build looks it up (see Lua.fileName), so it
     // round-trips. The name is already sane, so this only collapses whitespace.
-    const luaFile = typeDir.getFile(`${Lua.fileName(resolvedName)}.lua`)
+    const luaFile = homeDir.getFile(`${Lua.fileName(resolvedName)}.lua`)
     if(await luaFile.exists) {
       glog.error(
         `A .lua file '${luaFile.relativeTo(cwd)}' already exists`
@@ -74,13 +115,42 @@ export default class Add {
     }
 
     const entry = this.#defaultEntry(type, resolvedName)
-    entries.push(entry)
+    siblings.push(entry)
+
+    if(toolbar && !entries.includes(toolbar))
+      entries.push(toolbar)
+
+    const where = toolbarName
+      ? c`the toolbar {${plural}}${toolbarName}{/} in `
+      : ""
 
     await jsonFile.write(JSON.stringify(entries, null, 2) + "\n")
-    glog.success(c`Added {${plural}}${resolvedName}{/} to ${jsonFile.relativeTo(cwd)}`)
+    glog.success(c`Added {${plural}}${resolvedName}{/} to ${where}${jsonFile.relativeTo(cwd)}`)
 
     await luaFile.write("")
     glog.success(c`Created {${plural}}${luaFile.relativeTo(cwd)}{/}`)
+  }
+
+  /**
+   * The JSON file of the project's first toolbar that is a directory, going
+   * by name. A build takes directories in the order the file system gives
+   * them, which is not one to rely on.
+   *
+   * @param {import("@gesslar/toolkit").DirectoryObject} typeDir - `src/buttons`
+   * @param {string} jsonFileName - The JSON file's name
+   * @returns {Promise<import("@gesslar/toolkit").FileObject|null>} The file,
+   *   or null when no directory holds one
+   */
+  async #firstToolbarDirectory(typeDir, jsonFileName) {
+    if(!await typeDir.exists)
+      return null
+
+    const {files} = await typeDir.glob(`*/${jsonFileName}`)
+    const [first] = files.sort((a, b) =>
+      a.parent.name < b.parent.name ? -1 : a.parent.name > b.parent.name ? 1 : 0
+    )
+
+    return first ?? null
   }
 
   /**
@@ -157,6 +227,15 @@ export default class Add {
           ...base,
           command: "",
           keys: "",
+        }
+      case "button":
+        return {
+          ...base,
+          commandButtonDown: "",
+          commandButtonUp: "",
+          isPushButton: "no",
+          icon: "",
+          css: "",
         }
       default:
         return base

@@ -4,6 +4,11 @@
   <img src="mud-128.png" alt="muddy logo">
 </p>
 
+**Documentation and getting started: [muddy.gesslar.io](https://muddy.gesslar.io/)**
+
+The site has installation, a quick start, the guides, and every setting a
+project can have, buttons included.
+
 HEY!
 
 _HEY!_
@@ -66,7 +71,7 @@ muddy . --add alias
 muddy . -a trigger --name "Health Warning"
 ```
 
-Valid types: `alias`, `key`, `script`, `timer`, `trigger`.
+Valid types: `alias`, `button`, `key`, `script`, `timer`, `trigger`.
 
 ### Ignore patterns
 
