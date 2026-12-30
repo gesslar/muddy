@@ -371,6 +371,12 @@ function translate(object, glog) {
 export default class Trigger extends MudletModule {
   #meta = new Map()
 
+  /**
+   * Creates a trigger.
+   *
+   * @param {object} [object] - The definition, as written in triggers.json.
+   * @param {import("@gesslar/toolkit").Glog} [glog] - Logger for warnings.
+   */
   constructor(object={}, glog) {
     const translated = translate(object, glog)
     super(translated)

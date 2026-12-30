@@ -30,7 +30,13 @@ export declare function storedColorPattern(pattern: string): string | null;
 export declare function friendlyColorPattern(pattern: string): string | null;
 export default class Trigger extends MudletModule {
     #private;
-    constructor(object: {}, glog: any);
+    /**
+     * Creates a trigger.
+     *
+     * @param {object} [object] - The definition, as written in triggers.json.
+     * @param {import("@gesslar/toolkit").Glog} [glog] - Logger for warnings.
+     */
+    constructor(object?: object, glog?: import("@gesslar/toolkit").Glog);
     get triggerType(): any;
     get conditonLineDelta(): any;
     get mStayOpen(): any;
