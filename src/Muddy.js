@@ -682,6 +682,26 @@ export default class Muddy {
       if(value === undefined || value === null || value === "")
         continue
 
+      // Mudlet's exporter joins dependencies with a bare comma, and Mudlet
+      // reads them back the same way.
+      if(k === "dependencies") {
+        const names = Mfile.dependencyNames(value)
+
+        if(names === null) {
+          glog.warn(
+            c`{other}mfile{/} dependencies must be a comma-separated string `+
+            `of package names, or a list of them — left out of the package.`
+          )
+
+          continue
+        }
+
+        if(names.length > 0)
+          out.push(`${v} = ${Lua.longString(names.join(","))}`)
+
+        continue
+      }
+
       // If this is icon, we only need the icon's name. Mudlet handles the
       // rest.
       if(k === "icon")

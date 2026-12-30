@@ -5,11 +5,89 @@ import xmlText from "./xmlText.js"
 
 const DEFAULT_TIME = "00:00:00.000"
 
+// The parts of a time an author may give one by one, in the order `time`
+// writes them: the most each can hold, and how many digits it takes up.
+const TIME_PARTS = Object.freeze([
+  {field: "hours", max: 23, digits: 2},
+  {field: "minutes", max: 59, digits: 2},
+  {field: "seconds", max: 59, digits: 2},
+  {field: "milliseconds", max: 999, digits: 3},
+])
+
+/**
+ * Reads a whole number written as a number or as a string of digits, the two
+ * ways JSON carries one. Anything else Number() would take, such as "1e1",
+ * "0x10" or " 5 ", is not one.
+ *
+ * @param {unknown} raw - The value as it came from JSON.
+ * @returns {number | null} The number, or null when it is not a whole number.
+ */
+function wholeNumber(raw) {
+  if(typeof raw === "number")
+    return Number.isInteger(raw) && raw >= 0 ? raw : null
+
+  return typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : null
+}
+
+/**
+ * Reads one part of a time as a whole number, zero when it is left out.
+ *
+ * @param {object} object - The raw definition object.
+ * @param {{field: string, max: number, digits: number}} part - The part to read.
+ * @returns {string} The part, zero-padded to its place in `time`.
+ */
+function timePart(object, {field, max, digits}) {
+  const raw = object[field] ?? 0
+  const value = raw === "" ? 0 : wholeNumber(raw)
+
+  Valid.assert(
+    value !== null && value <= max,
+    `Timer '${object.name}' ${field} must be a whole number from 0 to ${max}.`
+  )
+
+  return String(value).padStart(digits, "0")
+}
+
+/**
+ * Folds `hours`, `minutes`, `seconds` and `milliseconds` into the single `time`
+ * Mudlet stores. A `time` the author gave stands as written.
+ *
+ * @param {object} object - The raw definition object.
+ * @param {import("@gesslar/toolkit").Glog} [glog] - Logger for diagnostics.
+ * @returns {object} A new object with `time` set and the parts removed.
+ */
+function translate(object, glog) {
+  const result = {...object}
+  const given = TIME_PARTS
+    .map(({field}) => field)
+    .filter(field => result[field] !== undefined && result[field] !== null)
+
+  // Only a `time` that is missing or empty is built from the parts. Any other
+  // value is the author's, and is held to `time`'s own format below.
+  if(result.time === undefined || result.time === null || result.time === "") {
+    const [hours, minutes, seconds, milliseconds] =
+      TIME_PARTS.map(part => timePart(result, part))
+
+    result.time = `${hours}:${minutes}:${seconds}.${milliseconds}`
+  } else if(given.length > 0) {
+    glog?.warn(
+      `Timer '${result.name}' sets time and also ${given.join(", ")} — `+
+      `time is used, and the rest is left out.`
+    )
+  }
+
+  for(const {field} of TIME_PARTS)
+    delete result[field]
+
+  return result
+}
+
 export default class Timer extends MudletModule {
   #meta = new Map()
 
   constructor(object={}, glog) {
-    super(object)
+    const translated = translate(object, glog)
+    super(translated)
 
     Valid.type(glog, "Glog")
 
@@ -18,7 +96,7 @@ export default class Timer extends MudletModule {
       time=DEFAULT_TIME,
       isTempTimer="no",
       isOffsetTimer="no"
-    } = object
+    } = translated
 
     // Validate string fields
     Valid.type(command, "String")

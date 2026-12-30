@@ -17,7 +17,7 @@ import {
   KEY_UNKNOWN,
 } from "./modules/KeyCode.js"
 import Mfile from "./modules/Mfile.js"
-import {PATTERN_TYPE_NAMES} from "./modules/Trigger.js"
+import {friendlyColorPattern, PATTERN_TYPE_NAMES} from "./modules/Trigger.js"
 import Type from "./Type.js"
 
 /**
@@ -840,11 +840,19 @@ export default class Unpack {
         if(command)
           definition.command = command
 
+        const keyCode = parseInt(text(node.keyCode), 10)
+        const keyModifier = parseInt(text(node.keyModifier), 10)
+
         definition.keys = this.#reverseKeys(
-          parseInt(text(node.keyCode), 10),
-          parseInt(text(node.keyModifier), 10),
-          definition.name
+          keyCode, keyModifier, definition.name
         )
+
+        // A key with no name still has its codes. Kept as they are, they
+        // rebuild to the same binding.
+        if(definition.keys === "" && keyCode && keyCode !== KEY_UNKNOWN) {
+          definition.keyCode = keyCode
+          definition.keyModifier = keyModifier || 0
+        }
 
         break
       }
@@ -871,10 +879,17 @@ export default class Unpack {
     const codes = listOf(node.regexCodeList, "string")
     const props = listOf(node.regexCodePropertyList, "integer")
 
-    definition.patterns = codes.map((pattern, i) => ({
-      pattern,
-      type: PATTERN_TYPE_NAMES[parseInt(props[i], 10)] ?? "substring",
-    }))
+    definition.patterns = codes.map((stored, i) => {
+      const type = PATTERN_TYPE_NAMES[parseInt(props[i], 10)] ?? "substring"
+
+      // A colour comes back as the "<fg>,<bg>" an author writes. One Mudlet
+      // would not read is kept as found, so nothing is lost on the way.
+      const pattern = type === "color"
+        ? friendlyColorPattern(stored) ?? stored
+        : stored
+
+      return {pattern, type}
+    })
 
     const command = text(node.mCommand)
 
@@ -934,7 +949,8 @@ export default class Unpack {
     if(!name) {
       glog.warn(
         `Key '${ownerName}' is bound to key code 0x${keyCode.toString(16)}, `+
-        `which has no name muddy knows — its chord was left empty.`
+        `which has no name muddy knows — its chord was left empty, and its `+
+        `codes were kept as keyCode and keyModifier.`
       )
 
       return ""

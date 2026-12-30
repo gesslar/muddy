@@ -161,6 +161,9 @@ export const KEY_ALIASES = Object.freeze({
   ARROWRIGHT: "Right",
   ARROWUP: "Up",
   ARROWDOWN: "Down",
+  CAPS: "CapsLock",
+  NUM: "NumLock",
+  SCROLL: "ScrollLock",
   NBSP: "nobreakspace", // mudlet.key spells it "nbsp"
 
   // Typed symbols -> Qt names
@@ -206,6 +209,7 @@ export const KEY_ALIASES = Object.freeze({
 export const KEY_MODIFIERS = Object.freeze({
   SHIFT: 0x02000000,
   CTRL: 0x04000000,
+  CTL: 0x04000000,
   CONTROL: 0x04000000,
   ALT: 0x08000000,
   OPT: 0x08000000,

@@ -341,6 +341,9 @@ export declare const KEY_ALIASES: Readonly<{
     ARROWRIGHT: "Right";
     ARROWUP: "Up";
     ARROWDOWN: "Down";
+    CAPS: "CapsLock";
+    NUM: "NumLock";
+    SCROLL: "ScrollLock";
     NBSP: "nobreakspace";
     "!": "Exclam";
     "\"": "QuoteDbl";
@@ -383,6 +386,7 @@ export declare const KEY_ALIASES: Readonly<{
 export declare const KEY_MODIFIERS: Readonly<{
     SHIFT: 33554432;
     CTRL: 67108864;
+    CTL: 67108864;
     CONTROL: 67108864;
     ALT: 134217728;
     OPT: 134217728;
@@ -409,5 +413,5 @@ export declare const KEY_CODE_LOOKUP: Map<string, 32 | 33 | 34 | 35 | 36 | 37 | 
  * turn a stored key code back into the chord string a muddy author writes.
  */
 export declare const KEY_CODE_NAMES: Map<32 | 33 | 34 | 35 | 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 48 | 49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 84 | 85 | 86 | 87 | 88 | 89 | 90 | 91 | 92 | 93 | 94 | 95 | 96 | 123 | 124 | 125 | 126 | 160 | 161 | 162 | 163 | 164 | 165 | 166 | 167 | 168 | 169 | 170 | 171 | 172 | 173 | 174 | 175 | 176 | 177 | 178 | 179 | 180 | 181 | 182 | 183 | 184 | 185 | 186 | 187 | 188 | 189 | 190 | 191 | 192 | 193 | 194 | 195 | 196 | 197 | 198 | 199 | 200 | 201 | 202 | 203 | 204 | 205 | 206 | 207 | 208 | 209 | 210 | 211 | 212 | 213 | 214 | 215 | 216 | 217 | 218 | 219 | 220 | 221 | 222 | 223 | 247 | 255 | 16777216 | 16777217 | 16777218 | 16777219 | 16777220 | 16777221 | 16777222 | 16777223 | 16777224 | 16777225 | 16777226 | 16777227 | 16777232 | 16777233 | 16777234 | 16777235 | 16777236 | 16777237 | 16777238 | 16777239 | 16777252 | 16777253 | 16777254 | 16777264 | 16777265 | 16777266 | 16777267 | 16777268 | 16777269 | 16777270 | 16777271 | 16777272 | 16777273 | 16777274 | 16777275 | 16777276 | 16777277 | 16777278 | 16777279 | 16777280 | 16777281 | 16777282 | 16777283 | 16777284 | 16777285 | 16777286 | 16777287 | 16777288 | 16777289 | 16777290 | 16777291 | 16777292 | 16777293 | 16777294 | 16777295 | 16777296 | 16777297 | 16777298 | 16777299 | 16777300 | 16777301 | 16777302 | 16777303 | 16777304 | 16777305 | 16777312 | 16777313 | 16777314 | 16777315 | 16777316 | 16777328 | 16777329 | 16777330 | 16777331 | 16777332 | 16777333 | 16777334 | 16777335 | 16777344 | 16777345 | 16777346 | 16777347 | 16777348 | 16777360 | 16777361 | 16777362 | 16777363 | 16777364 | 16777376 | 16777377 | 16777378 | 16777379 | 16777380 | 16777381 | 16777382 | 16777383 | 16777384 | 16777385 | 16777386 | 16777387 | 16777388 | 16777389 | 16777390 | 16777391 | 16777392 | 16777393 | 16781571 | 16781600 | 16781601 | 16781602 | 16781603 | 16781604 | 16781605 | 16781606 | 16781607 | 16781608 | 16781609 | 16781610 | 16781611 | 16781612 | 16781613 | 16781614 | 16781615 | 16781616 | 16781617 | 16781618 | 16781619 | 16781620 | 16781621 | 16781622 | 16781623 | 16781624 | 16781625 | 16781626 | 16781627 | 16781628 | 16781629 | 16781630 | 16781631 | 16781694 | 16781904 | 16781905 | 16781906 | 16781907 | 16781908 | 16781909 | 16781910 | 16781911 | 16781912 | 16781913 | 16781914 | 16781915 | 16781916 | 16781917 | 16781918 | 16781919 | 16781920 | 16781921 | 16781922 | 16842751 | 16842752 | 16842753 | 16842754 | 16908289 | 16908290 | 16908291 | 16908292 | 16908293 | 16908294 | 17825792 | 17825793 | 17825794 | 17825795 | 17825796 | 17825797 | 17825798, string>;
-export declare const KEY_ALIAS_LOOKUP: Map<string, "Ampersand" | "Apostrophe" | "AsciiCircum" | "AsciiTilde" | "Asterisk" | "At" | "Backslash" | "Backspace" | "Bar" | "BraceLeft" | "BraceRight" | "BracketLeft" | "BracketRight" | "Colon" | "Comma" | "Delete" | "Dollar" | "Down" | "Enter" | "Equal" | "Escape" | "Exclam" | "Greater" | "Insert" | "Left" | "Less" | "Minus" | "NumberSign" | "PageDown" | "PageUp" | "ParenLeft" | "ParenRight" | "Percent" | "Period" | "Plus" | "Question" | "QuoteDbl" | "QuoteLeft" | "Return" | "Right" | "Semicolon" | "Slash" | "Space" | "Underscore" | "Up" | "nobreakspace">;
+export declare const KEY_ALIAS_LOOKUP: Map<string, "Ampersand" | "Apostrophe" | "AsciiCircum" | "AsciiTilde" | "Asterisk" | "At" | "Backslash" | "Backspace" | "Bar" | "BraceLeft" | "BraceRight" | "BracketLeft" | "BracketRight" | "CapsLock" | "Colon" | "Comma" | "Delete" | "Dollar" | "Down" | "Enter" | "Equal" | "Escape" | "Exclam" | "Greater" | "Insert" | "Left" | "Less" | "Minus" | "NumLock" | "NumberSign" | "PageDown" | "PageUp" | "ParenLeft" | "ParenRight" | "Percent" | "Period" | "Plus" | "Question" | "QuoteDbl" | "QuoteLeft" | "Return" | "Right" | "ScrollLock" | "Semicolon" | "Slash" | "Space" | "Underscore" | "Up" | "nobreakspace">;
 //# sourceMappingURL=KeyCode.d.ts.map
