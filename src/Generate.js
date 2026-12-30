@@ -580,7 +580,7 @@ class Generate {
 This is a template project created by muddy. It's meant to give you the basic skeleton to get started.
 It is not a complete project, nor does it provide an example of every type of trigger scenario or keybinding corner case. It would make it even more difficult to clear out to make way for your own items.
 It **will** properly muddle and create an mpackage, however.
-For more detailed information on describing your triggers, scripts, etc in the json files, please see the [muddler wiki](https://github.com/demonnic/muddler/wiki)
+For more detailed information on describing your triggers, scripts, etc in the json files, please see the [muddy documentation](https://muddy.gesslar.io/format/layout/)
 
 This space is where I would normally put the description of my package and what it does/why I made it. But if you have a README format you already like, feel free to ignore all this.
 
