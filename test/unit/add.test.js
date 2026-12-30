@@ -296,7 +296,7 @@ describe("add command", () => {
   describe("building what was added", () => {
     // Regression: a trigger from `--add` has both highlight colours empty,
     // and the build refused it. Whatever `--add` makes must build as made.
-    const types = ["alias", "key", "script", "timer", "trigger"]
+    const types = ["alias", "button", "key", "script", "timer", "trigger"]
 
     for(const type of types) {
       it(`should build a project holding one added ${type}`, async() => {

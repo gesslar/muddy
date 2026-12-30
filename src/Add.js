@@ -4,6 +4,9 @@ import {DirectoryObject, FileSystem} from "@gesslar/toolkit"
 import Lua from "./Lua.js"
 import Type from "./Type.js"
 
+/** The toolbar a project's first button is given. */
+const TOOLBAR = Object.freeze({name: "Toolbar", isActive: "yes", isFolder: "yes"})
+
 /**
  * Handles adding new Mudlet modules (scripts, aliases, triggers, etc.)
  * to an existing muddy project.
@@ -14,7 +17,7 @@ export default class Add {
    *
    * @param {DirectoryObject} cwd - The project directory.
    * @param {import("@gesslar/toolkit").Glog} glog - Logger instance.
-   * @param {string} type - The singular module type (alias, key, script, timer, trigger).
+   * @param {string} type - The singular module type (alias, button, key, script, timer, trigger).
    * @param {string} [name] - Optional name for the new module.
    * @returns {Promise<void>}
    */
@@ -42,7 +45,18 @@ export default class Add {
       entries = await jsonFile.loadData()
     }
 
-    const resolvedName = name || this.#tempName(type, entries)
+    // Mudlet draws a top-level folder as a toolbar of the buttons inside it,
+    // and nothing for a button on its own. So a button goes into the project's
+    // first toolbar, which is made if there is none, as Mudlet's editor does.
+    const toolbar = type === "button"
+      ? entries.find(e => e?.isFolder === "yes") ?? {...TOOLBAR, children: []}
+      : null
+
+    if(toolbar && !Array.isArray(toolbar.children))
+      toolbar.children = []
+
+    const siblings = toolbar ? toolbar.children : entries
+    const resolvedName = name || this.#tempName(type, siblings)
 
     // Add is interactive, so reject a name that can't be a portable filename and
     // let the author choose a better one — rather than silently mangling it into
@@ -57,7 +71,7 @@ export default class Add {
       process.exit(1)
     }
 
-    if(entries.some(e => e.name === resolvedName)) {
+    if(siblings.some(e => e.name === resolvedName)) {
       glog.error(`A ${type} named '${resolvedName}' already exists in ${jsonFile.relativeTo(cwd)}.`)
       process.exit(1)
     }
@@ -74,10 +88,15 @@ export default class Add {
     }
 
     const entry = this.#defaultEntry(type, resolvedName)
-    entries.push(entry)
+    siblings.push(entry)
+
+    if(toolbar && !entries.includes(toolbar))
+      entries.push(toolbar)
+
+    const where = toolbar ? c`the toolbar {${plural}}${toolbar.name}{/} in ` : ""
 
     await jsonFile.write(JSON.stringify(entries, null, 2) + "\n")
-    glog.success(c`Added {${plural}}${resolvedName}{/} to ${jsonFile.relativeTo(cwd)}`)
+    glog.success(c`Added {${plural}}${resolvedName}{/} to ${where}${jsonFile.relativeTo(cwd)}`)
 
     await luaFile.write("")
     glog.success(c`Created {${plural}}${luaFile.relativeTo(cwd)}{/}`)
@@ -157,6 +176,15 @@ export default class Add {
           ...base,
           command: "",
           keys: "",
+        }
+      case "button":
+        return {
+          ...base,
+          commandButtonDown: "",
+          commandButtonUp: "",
+          isPushButton: "no",
+          icon: "",
+          css: "",
         }
       default:
         return base

@@ -18,6 +18,7 @@ import Lua from "./Lua.js"
  * @property {boolean} triggers - Include example triggers
  * @property {boolean} keys - Include example keybindings
  * @property {boolean} timers - Include example timers
+ * @property {boolean} buttons - Include example buttons
  * @property {boolean} gitignore - Include .gitignore
  */
 
@@ -124,6 +125,7 @@ class Generate {
       const triggers = await this.#askYN("Would you like example triggers? [n]: ", false)
       const keys = await this.#askYN("Would you like example keybindings? [n]: ", false)
       const timers = await this.#askYN("Would you like example timers? [n]: ", false)
+      const buttons = await this.#askYN("Would you like example buttons? [n]: ", false)
 
       console.log()
 
@@ -145,6 +147,7 @@ class Generate {
         Triggers: triggers ? "yes" : "no",
         Keys: keys ? "yes" : "no",
         Timers: timers ? "yes" : "no",
+        Buttons: buttons ? "yes" : "no",
       })
 
       console.log()
@@ -163,7 +166,7 @@ class Generate {
       const opts = {
         name, version, author, title,
         scripts, aliases, triggers,
-        keys, timers, gitignore,
+        keys, timers, buttons, gitignore,
       }
 
       console.log()
@@ -238,6 +241,10 @@ class Generate {
 
     if(opts.keys) {
       await this.#generateKeys(srcDir, glog, opts)
+    }
+
+    if(opts.buttons) {
+      await this.#generateButtons(srcDir, glog, opts)
     }
   }
 
@@ -422,6 +429,45 @@ class Generate {
     )
 
     glog.success(c`{timers}timers{/} generation completed successfully`)
+  }
+
+  /**
+   * Generate example buttons. The directory they sit in becomes their
+   * toolbar, which is what Mudlet draws them on.
+   *
+   * @param {DirectoryObject} srcDir - The src directory.
+   * @param {import("@gesslar/toolkit").Glog} glog - Logger.
+   * @param {GenerateOptions} opts - Generation options.
+   * @returns {Promise<void>}
+   */
+  async #generateButtons(srcDir, glog, opts) {
+    const dir = new DirectoryObject(
+      path.join(srcDir.path, "buttons", opts.name)
+    )
+    await dir.assureExists({recursive: true})
+
+    await dir.getFile("buttons.json").write(
+      JSON.stringify([
+        {
+          name: "Look",
+          commandButtonDown: "look",
+        },
+        {
+          name: "Hello",
+        },
+      ], null, 2) + "\n"
+    )
+
+    await dir.getFile("Look.lua").write(
+      `-- Runs after the button's command is sent. Leave this empty if the\n`
+      + `-- command is all the button needs.\n`
+    )
+
+    await dir.getFile("Hello.lua").write(
+      `echo("Hello from @PKGNAME@!\\n")\n`
+    )
+
+    glog.success(c`{buttons}buttons{/} generation completed successfully`)
   }
 
   /**

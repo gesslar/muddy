@@ -81,6 +81,7 @@ const ALL_YES = [
   "y",           // triggers
   "y",           // keys
   "y",           // timers
+  "y",           // buttons
   "y",           // gitignore
   "y",           // confirm
 ]
@@ -96,6 +97,7 @@ const ALL_DEFAULTS = [
   "",        // triggers -> n
   "",        // keys -> n
   "",        // timers -> n
+  "",        // buttons -> n
   "",        // gitignore -> y
   "",        // confirm -> y
 ]
@@ -404,6 +406,7 @@ describe("--generate / -g option", () => {
         "n",         // triggers: no
         "y",         // keys: yes
         "n",         // timers: no
+        "n",         // buttons: no
         "n",         // gitignore: no
         "y",         // confirm
       ]
@@ -462,6 +465,7 @@ describe("--generate / -g option", () => {
         "",          // triggers
         "",          // keys
         "",          // timers
+        "",          // buttons
         "",          // gitignore
         "n",         // confirm: no
       ]
@@ -511,6 +515,7 @@ describe("--generate / -g option", () => {
         "",
         "",
         "",
+        "",
       ]
       const {stdout, stderr} = await generate(
         tmpDir, input
@@ -537,6 +542,7 @@ describe("--generate / -g option", () => {
         "n",
         "n",
         "y",  // timers
+        "",   // buttons
         "",
         "y",
       ]

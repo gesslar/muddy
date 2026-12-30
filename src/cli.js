@@ -17,8 +17,8 @@ import Version from "./Version.js"
 
 const aliasNames  = ["OK", "INFO", "WARN", "ERR"]
 const aliasCodes  = ["{<I}{F064}", "{<I}{F023}", "{<I}{F178}", "{<I}{F166}"]
-const kindNames   = ["aliases", "keys", "scripts", "timers", "triggers", "other"]
-const kindCodes   = ["{<I}{F167}", "{<I}{F135}", "{<I}{F026}", "{<I}{F223}", "{<I}{F204}", "{<I}{F136}"]
+const kindNames   = ["aliases", "buttons", "keys", "scripts", "timers", "triggers", "other"]
+const kindCodes   = ["{<I}{F167}", "{<I}{F073}", "{<I}{F135}", "{<I}{F026}", "{<I}{F223}", "{<I}{F204}", "{<I}{F136}"]
 
 const glogColourNames   = ["success", "info", "warn", "error"]
 const glogColourCodes   = ["{F035}", "{F033}", "{F208}", "{F032}"]

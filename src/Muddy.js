@@ -448,6 +448,9 @@ export default class Muddy {
 
     const modules = this.#_createModule(cl, pkg, true)
 
+    // A type may have something to say about what sits at its top level.
+    cl.checkTopLevel?.(modules, glog)
+
     pkg.set("modules", modules)
 
     return ctx

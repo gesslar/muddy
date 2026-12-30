@@ -15,8 +15,12 @@ const {freeze} = Object
 const Type = {}
 
 // Base
-const single = () => freeze(new Array("alias", "key", "script", "timer", "trigger"))
-const plural = () => freeze(new Array("aliases", "keys", "scripts", "timers", "triggers"))
+const single = () => freeze(new Array("alias", "button", "key", "script", "timer", "trigger"))
+const plural = () => freeze(new Array("aliases", "buttons", "keys", "scripts", "timers", "triggers"))
+
+// What Mudlet calls each type's element. An author's button is Mudlet's
+// Action; every other type goes by its own name.
+const element = e => e === "button" ? "Action" : capitalize(e)
 
 /**
  * Array of singular module type names.
@@ -46,7 +50,16 @@ Type.TO_PLURAL = freeze(await allocateObject(single(), plural()))
  */
 Type.TO_SINGLE = freeze(await allocateObject(plural(), single()))
 
-const classify = async e => (await import(`./modules/${capitalize(e)}.js`)).default
+/**
+ * Mapping from plural module type names to Mudlet's name for the type's
+ * element, which its folder (`<name>Group`), its package (`<name>Package`) and
+ * its class are all named after.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+Type.ELEMENT = freeze(await allocateObject(plural(), single().map(element)))
+
+const classify = async e => (await import(`./modules/${element(e)}.js`)).default
 
 /**
  * Mapping from plural module type names to their class constructors.
@@ -95,7 +108,7 @@ Type.URL = Object.freeze(await allocateObject(
   ["mfile", "common", ...plural()].map(url)
 ))
 
-const pack = e => `${capitalize(e)}Package`
+const pack = e => `${element(e)}Package`
 
 /**
  * Mapping from plural module type names to their XML package tag names.

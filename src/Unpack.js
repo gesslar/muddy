@@ -1,6 +1,6 @@
 import {ActionBuilder as AB, ACTIVITY, ActionRunner as AR} from "@gesslar/actioneer"
 import c from "@gesslar/colours"
-import {DirectoryObject, FileSystem, Sass, Util, Valid} from "@gesslar/toolkit"
+import {DirectoryObject, FileSystem, Sass, Valid} from "@gesslar/toolkit"
 import AdmZip from "adm-zip"
 import {mkdtempSync} from "node:fs"
 import os from "node:os"
@@ -17,6 +17,10 @@ import {
   KEY_UNKNOWN,
 } from "./modules/KeyCode.js"
 import Mfile from "./modules/Mfile.js"
+import {
+  choiceWord as buttonChoiceWord,
+  defaultsFor as buttonDefaultsFor,
+} from "./modules/Action.js"
 import {friendlyColorPattern, PATTERN_TYPE_NAMES} from "./modules/Trigger.js"
 import Type from "./Type.js"
 
@@ -462,7 +466,7 @@ export default class Unpack {
     if(!node || typeof node !== "object")
       return []
 
-    const leafTag = Util.capitalize(single)
+    const leafTag = Type.ELEMENT[Type.TO_PLURAL[single]]
     const groupTag = `${leafTag}Group`
     const tag = (entry, isFolder) =>
       arr(entry).map(n => ({node: n, isFolder}))
@@ -715,7 +719,7 @@ export default class Unpack {
       const folder = new Type.CLASS[kind]({name: "bare", isFolder: "yes"}, glog)
       const xml = folder.toXMLFragment().end()
       const parsed = create(shieldEntities(xml)).end({format: "object"})
-      const node = parsed[`${Util.capitalize(single)}Group`]
+      const node = parsed[`${Type.ELEMENT[kind]}Group`]
       const {name: _name, ...settings} = {
         ...this.#reverseDefinition(single, fields(node)),
         isFolder: "yes",
@@ -870,9 +874,55 @@ export default class Unpack {
         this.#reverseTrigger(node, definition)
 
         break
+
+      case "button":
+        this.#reverseButton(node, definition)
+
+        break
     }
 
     return definition
+  }
+
+  /**
+   * Reverses a parsed Action node into a button's fields. Only settings that
+   * differ from what Mudlet assumes are kept, each numbered choice under its
+   * word, so a toolbar reads as `"location": "left"` and a plain button as
+   * little more than its name and command.
+   *
+   * @private
+   * @param {object} node - The parsed Action node
+   * @param {object} definition - The definition to populate
+   */
+  #reverseButton = (node, definition) => {
+    const defaults = buttonDefaultsFor(attr(node, "isFolder") === "yes")
+
+    for(const [field, fallback] of Object.entries(defaults)) {
+      const raw = typeof fallback === "number" || fallback === ""
+        ? text(node[field])
+        : attr(node, field)
+
+      if(raw === undefined || raw === "")
+        continue
+
+      if(typeof fallback !== "number") {
+        if(raw !== fallback)
+          definition[field] = raw
+
+        continue
+      }
+
+      // A number that would not survive a rebuild is kept as it was found,
+      // for the build to name.
+      if(!/^-?\d+$/.test(raw)) {
+        definition[field] = raw
+
+        continue
+      }
+
+      if(Number(raw) !== fallback)
+        definition[field] = buttonChoiceWord(field, Number(raw))
+    }
   }
 
   /**
