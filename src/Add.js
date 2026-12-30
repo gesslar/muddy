@@ -38,24 +38,33 @@ export default class Add {
     await typeDir.assureExists({recursive: true})
 
     const jsonFileName = Type.FILES[plural]
-    const jsonFile = typeDir.getFile(jsonFileName)
-
-    let entries = []
-    if(await jsonFile.exists) {
-      entries = await jsonFile.loadData()
-    }
+    const topFile = typeDir.getFile(jsonFileName)
+    const topEntries = await topFile.exists ? await topFile.loadData() : []
 
     // Mudlet draws a top-level folder as a toolbar of the buttons inside it,
-    // and nothing for a button on its own. So a button goes into the project's
+    // and nothing for a button on its own. So a button goes onto the project's
     // first toolbar, which is made if there is none, as Mudlet's editor does.
-    const toolbar = type === "button"
-      ? entries.find(e => e?.isFolder === "yes") ?? {...TOOLBAR, children: []}
+    // A toolbar is a folder in the top JSON, or a directory beside it.
+    const listed = type === "button"
+      ? topEntries.find(e => e?.isFolder === "yes" || e?.isFolder === true)
+      : null
+    const housed = type === "button" && !listed
+      ? await this.#firstToolbarDirectory(typeDir, jsonFileName)
+      : null
+    const toolbar = type === "button" && !housed
+      ? listed ?? {...TOOLBAR, children: []}
       : null
 
     if(toolbar && !Array.isArray(toolbar.children))
       toolbar.children = []
 
+    // Where the entry and its .lua go: a directory toolbar's own JSON, or the
+    // top one.
+    const homeDir = housed ? housed.parent : typeDir
+    const jsonFile = housed ?? topFile
+    const entries = housed ? await housed.loadData() : topEntries
     const siblings = toolbar ? toolbar.children : entries
+    const toolbarName = housed ? homeDir.name : toolbar?.name
     const resolvedName = name || this.#tempName(type, siblings)
 
     // Add is interactive, so reject a name that can't be a portable filename and
@@ -78,7 +87,7 @@ export default class Add {
 
     // Name the .lua the same way the build looks it up (see Lua.fileName), so it
     // round-trips. The name is already sane, so this only collapses whitespace.
-    const luaFile = typeDir.getFile(`${Lua.fileName(resolvedName)}.lua`)
+    const luaFile = homeDir.getFile(`${Lua.fileName(resolvedName)}.lua`)
     if(await luaFile.exists) {
       glog.error(
         `A .lua file '${luaFile.relativeTo(cwd)}' already exists`
@@ -93,13 +102,37 @@ export default class Add {
     if(toolbar && !entries.includes(toolbar))
       entries.push(toolbar)
 
-    const where = toolbar ? c`the toolbar {${plural}}${toolbar.name}{/} in ` : ""
+    const where = toolbarName
+      ? c`the toolbar {${plural}}${toolbarName}{/} in `
+      : ""
 
     await jsonFile.write(JSON.stringify(entries, null, 2) + "\n")
     glog.success(c`Added {${plural}}${resolvedName}{/} to ${where}${jsonFile.relativeTo(cwd)}`)
 
     await luaFile.write("")
     glog.success(c`Created {${plural}}${luaFile.relativeTo(cwd)}{/}`)
+  }
+
+  /**
+   * The JSON file of the project's first toolbar that is a directory, going
+   * by name. A build takes directories in the order the file system gives
+   * them, which is not one to rely on.
+   *
+   * @param {import("@gesslar/toolkit").DirectoryObject} typeDir - `src/buttons`
+   * @param {string} jsonFileName - The JSON file's name
+   * @returns {Promise<import("@gesslar/toolkit").FileObject|null>} The file,
+   *   or null when no directory holds one
+   */
+  async #firstToolbarDirectory(typeDir, jsonFileName) {
+    if(!await typeDir.exists)
+      return null
+
+    const {files} = await typeDir.glob(`*/${jsonFileName}`)
+    const [first] = files.sort((a, b) =>
+      a.parent.name < b.parent.name ? -1 : a.parent.name > b.parent.name ? 1 : 0
+    )
+
+    return first ?? null
   }
 
   /**

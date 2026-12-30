@@ -1,7 +1,7 @@
 import {after, before, describe, it} from "node:test"
 import assert from "node:assert/strict"
 import {execFile, spawn} from "node:child_process"
-import {mkdir, readdir, readFile, rm, writeFile} from "node:fs/promises"
+import {mkdir, readdir, readFile, rm, stat, writeFile} from "node:fs/promises"
 import {mkdtempSync} from "node:fs"
 import {promisify} from "node:util"
 import path from "node:path"
@@ -52,6 +52,22 @@ function generate(cwd, answers) {
     child.stdin.write(answers.join("\n") + "\n")
     child.stdin.end()
   })
+}
+
+/**
+ * Whether a path exists.
+ *
+ * @param {string} file - The path.
+ * @returns {Promise<boolean>} Whether something is there.
+ */
+async function exists(file) {
+  try {
+    await stat(file)
+
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -913,6 +929,147 @@ describe("buttons", () => {
 
       assert.notEqual(refused.code, 0)
       assert.match(refused.all, /Valid types: alias, button, key, script, timer, trigger/)
+    })
+  })
+
+  describe("--add button, where the toolbar is a directory", () => {
+    // A directory under src/buttons is a toolbar too, and it is the one
+    // `--generate` makes. Regression: only a folder in the top JSON counted,
+    // so a generated project's next button got a second toolbar.
+    const mfile = (dir, pkg) =>
+      writeJSON(path.join(dir, "mfile"), {package: pkg, version: "1.0.0"})
+    const buttons = (dir, ...parts) =>
+      path.join(dir, "src", "buttons", ...parts, "buttons.json")
+
+    it("puts a button on the toolbar --generate made", async() => {
+      const cwd = path.join(tmpDir, "add-gen")
+      await mkdir(cwd, {recursive: true})
+
+      const code = await generate(cwd, [
+        "Gen", "", "Tester", "",
+        "n", "n", "n", "n", "n",
+        "y",
+        "n", "y",
+      ])
+      assert.equal(code, 0)
+
+      const dir = path.join(cwd, "Gen")
+      const added = await muddy(dir, "--add", "button", "--name", "Heal me")
+      assert.equal(added.code, 0, added.all)
+      assert.match(added.all, /Added .*Heal me.* to the toolbar .*Gen/)
+
+      assert.deepEqual(
+        (await readJSON(buttons(dir, "Gen"))).map(d => d.name),
+        ["Look", "Hello", "Heal me"]
+      )
+      assert.equal(await exists(buttons(dir)), false)
+
+      const files = await readdir(path.join(dir, "src", "buttons", "Gen"))
+      assert.ok(files.includes("Heal_me.lua"))
+      assert.deepEqual(await readdir(path.join(dir, "src", "buttons")), ["Gen"])
+
+      const built = await muddy(dir)
+      assert.equal(built.code, 0, `build failed: ${built.all}`)
+      assert.doesNotMatch(built.all, /not inside a toolbar|does not exist/)
+
+      const items = tree(await readFile(path.join(dir, "build", "Gen.xml"), "utf8"))
+
+      assert.deepEqual(items.map(i => [i.tag, i.name]), [["ActionGroup", "Gen"]])
+      assert.deepEqual(
+        find(items, "Gen").children.map(i => i.name),
+        ["Look", "Hello", "Heal me"]
+      )
+    })
+
+    it("refuses a name that directory's toolbar already has", async() => {
+      const dir = path.join(tmpDir, "add-gen", "Gen")
+      const again = await muddy(dir, "--add", "button", "--name", "Look")
+
+      assert.notEqual(again.code, 0)
+      assert.match(again.all, /A button named 'Look' already exists in .*Gen.buttons\.json/)
+    })
+
+    it("names a button from what that toolbar already holds", async() => {
+      const dir = path.join(tmpDir, "add-gen", "Gen")
+
+      assert.equal((await muddy(dir, "--add", "button")).code, 0)
+      assert.equal((await muddy(dir, "--add", "button")).code, 0)
+      assert.deepEqual(
+        (await readJSON(buttons(dir, "Gen"))).map(d => d.name).slice(-2),
+        ["new_button_1", "new_button_2"]
+      )
+    })
+
+    it("takes the first directory by name when there are several", async() => {
+      const dir = path.join(tmpDir, "add-several")
+
+      await project(dir, "Several", {
+        "Zulu": [{name: "z"}], "Alpha": [{name: "a"}], "Mike": [{name: "m"}],
+      })
+
+      const added = await muddy(dir, "--add", "button", "--name", "New")
+      assert.equal(added.code, 0, added.all)
+
+      assert.deepEqual((await readJSON(buttons(dir, "Alpha"))).map(d => d.name), ["a", "New"])
+      assert.deepEqual((await readJSON(buttons(dir, "Zulu"))).map(d => d.name), ["z"])
+      assert.equal(await exists(buttons(dir)), false)
+    })
+
+    it("prefers a toolbar in the top JSON, which a build puts first", async() => {
+      const dir = path.join(tmpDir, "add-both")
+
+      await project(dir, "Both", {
+        "": [{name: "Listed", isFolder: "yes", children: []}],
+        "Alpha": [{name: "a"}],
+      })
+
+      assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+      assert.deepEqual((await readJSON(buttons(dir)))[0].children.map(d => d.name), ["New"])
+      assert.deepEqual((await readJSON(buttons(dir, "Alpha"))).map(d => d.name), ["a"])
+    })
+
+    it("takes a toolbar written with isFolder: true", async() => {
+      const dir = path.join(tmpDir, "add-true")
+
+      await mfile(dir, "True")
+      await writeJSON(buttons(dir), [{name: "Bar", isFolder: true, children: [{name: "Old"}]}])
+
+      assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+
+      const top = await readJSON(buttons(dir))
+
+      assert.equal(top.length, 1)
+      assert.deepEqual(top[0].children.map(d => d.name), ["Old", "New"])
+    })
+
+    it("does not take a loose button in the top JSON for a toolbar", async() => {
+      const dir = path.join(tmpDir, "add-loose")
+
+      await project(dir, "Loose", {"": [{name: "Alone"}], "Alpha": [{name: "a"}]})
+
+      assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+      assert.deepEqual((await readJSON(buttons(dir))).map(d => d.name), ["Alone"])
+      assert.deepEqual((await readJSON(buttons(dir, "Alpha"))).map(d => d.name), ["a", "New"])
+    })
+
+    it("does not take a directory with no buttons.json of its own", async() => {
+      const dir = path.join(tmpDir, "add-deep")
+
+      await project(dir, "Deep", {"Outer/Inner": [{name: "deep"}]})
+
+      assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+      assert.deepEqual((await readJSON(buttons(dir))).map(d => d.name), ["Toolbar"])
+      assert.deepEqual((await readJSON(buttons(dir, "Outer", "Inner"))).map(d => d.name), ["deep"])
+    })
+
+    it("still makes a toolbar when the project has none of either kind", async() => {
+      const dir = path.join(tmpDir, "add-none")
+
+      await mfile(dir, "None")
+      await mkdir(path.join(dir, "src"), {recursive: true})
+
+      assert.equal((await muddy(dir, "--add", "button", "--name", "New")).code, 0)
+      assert.deepEqual((await readJSON(buttons(dir))).map(d => d.name), ["Toolbar"])
     })
   })
 
