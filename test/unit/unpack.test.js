@@ -56,6 +56,16 @@ async function run(args) {
 }
 
 /**
+ * The names of a package's modules, in the order its XML has them.
+ *
+ * @param {string} xml - A package's XML
+ * @returns {Array<string>} The names
+ */
+function namesIn(xml) {
+  return [...xml.matchAll(/<name>([^<]*)<\/name>/g)].map(m => m[1])
+}
+
+/**
  * Checks whether a path exists.
  *
  * @param {string} filePath - Absolute path.
@@ -257,17 +267,27 @@ describe("unpack command", () => {
       assert.equal(res.code, 0, `unpack failed: ${res.stderr}`)
     })
 
+    // A directory at the top level builds after every item in the JSON, so
+    // a folder with an item after it keeps its place as a JSON entry.
     it("extracts interleaved leaves and folders (does not drop them)", async() => {
-      assert.ok(await exists(path.join(out, "src", "scripts", "scripts.json")))
-      assert.ok(await exists(path.join(out, "src", "scripts", "MidFolder", "scripts.json")))
+      const defs = await readJSON(path.join(out, "src", "scripts", "scripts.json"))
+
+      assert.deepEqual(defs.map(e => e.name), ["Zebra", "MidFolder", "Alpha"])
+      assert.equal(defs[1].isFolder, "yes")
+      assert.deepEqual(defs[1].children.map(e => e.name), ["Inner"])
+      assert.ok(!await exists(path.join(out, "src", "scripts", "MidFolder")))
+      assert.ok(await exists(path.join(out, "src", "scripts", "Inner.lua")))
     })
 
-    it("preserves leaf load-order across the interleaved folder", async() => {
-      const defs = await readJSON(path.join(out, "src", "scripts", "scripts.json"))
-      assert.deepEqual(defs.map(e => e.name), ["Zebra", "Alpha"])
+    // Regression: MidFolder unpacked as a directory, and rebuilt after Alpha.
+    it("preserves load-order across the interleaved folder", async() => {
+      const rebuilt = await build(out)
+      assert.equal(rebuilt.code, 0, `rebuild failed: ${rebuilt.stderr}`)
 
-      const inner = await readJSON(path.join(out, "src", "scripts", "MidFolder", "scripts.json"))
-      assert.deepEqual(inner.map(e => e.name), ["Inner"])
+      assert.deepEqual(
+        namesIn(await readFile(path.join(out, "build", "Foreign.xml"), "utf8")),
+        ["Zebra", "MidFolder", "Inner", "Alpha"]
+      )
     })
   })
 
@@ -321,16 +341,280 @@ describe("unpack command", () => {
       assert.ok(await exists(path.join(out, "src", "scripts", "Outer", "scripts.json")))
     })
 
-    it("keeps the folder's leaves, in document order across the subfolder", async() => {
+    // Inside a folder a directory builds ahead of every item in the JSON,
+    // so Nested, which follows First, keeps its place as a JSON entry.
+    it("keeps the folder's contents in document order, the subfolder included", async() => {
       const defs = await readJSON(path.join(out, "src", "scripts", "Outer", "scripts.json"))
-      assert.deepEqual(defs.map(e => e.name), ["First", "Second"])
+      assert.deepEqual(defs.map(e => e.name), ["First", "Nested", "Second"])
     })
 
     it("recurses into the nested subfolder", async() => {
-      const inner = await readJSON(
-        path.join(out, "src", "scripts", "Outer", "Nested", "scripts.json")
+      const defs = await readJSON(path.join(out, "src", "scripts", "Outer", "scripts.json"))
+      const nested = defs.find(e => e.name === "Nested")
+
+      assert.equal(nested.isFolder, "yes")
+      assert.deepEqual(nested.children.map(e => e.name), ["Deep"])
+      assert.ok(!await exists(path.join(out, "src", "scripts", "Outer", "Nested")))
+    })
+
+    it("rebuilds in the order the package had", async() => {
+      const rebuilt = await build(out)
+      assert.equal(rebuilt.code, 0, `rebuild failed: ${rebuilt.stderr}`)
+
+      assert.deepEqual(
+        namesIn(await readFile(path.join(out, "build", "Mixed.xml"), "utf8")),
+        ["Outer", "First", "Nested", "Deep", "Second"]
       )
-      assert.deepEqual(inner.map(e => e.name), ["Deep"])
+    })
+  })
+
+  describe("where a folder sits among items", () => {
+    // A build puts a level's directories on one side of the items in its
+    // JSON: after them at the top of a kind, ahead of them inside a folder.
+    // Unpack gives a folder a directory only where that leaves it in place,
+    // and keeps any other folder as an entry in the JSON.
+    const script = name => [
+      "<Script isActive=\"yes\" isFolder=\"no\">",
+      `<name>${name}</name><script>-- ${name}</script><packageName/><eventHandlerList/>`,
+      "</Script>",
+    ].join("")
+    const group = (name, ...kids) => [
+      "<ScriptGroup isActive=\"yes\" isFolder=\"yes\">",
+      `<name>${name}</name><script></script><packageName/><eventHandlerList/>`,
+      ...kids,
+      "</ScriptGroup>",
+    ].join("")
+
+    /**
+     * Packs scripts as a package, unpacks it and builds it again.
+     *
+     * @param {string} pkg - The package name
+     * @param {Array<string>} body - The package's top-level elements
+     * @returns {Promise<{out: string, was: Array<string>, now: Array<string>, said: string}>}
+     *   Where it unpacked, its names before and after, and what unpack said
+     */
+    const roundTrip = async(pkg, body) => {
+      const xml = [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<!DOCTYPE MudletPackage>",
+        "<MudletPackage version=\"1.001\"><ScriptPackage>",
+        ...body,
+        "</ScriptPackage></MudletPackage>",
+      ].join("\n")
+
+      const zip = new AdmZip()
+      zip.addFile(`${pkg}.xml`, Buffer.from(xml))
+      zip.addFile("config.lua", Buffer.from(`mpackage = [[${pkg}]]\nversion = [[1.0.0]]\n`))
+
+      const mpackage = path.join(tmpDir, `${pkg}.mpackage`)
+      zip.writeZip(mpackage)
+
+      const out = path.join(tmpDir, `${pkg}-out`)
+      const unpacked = await unpack(mpackage, out, "--no-helper")
+      assert.equal(unpacked.code, 0, `unpack failed: ${unpacked.stderr}`)
+
+      const rebuilt = await build(out)
+      assert.equal(rebuilt.code, 0, `rebuild failed: ${rebuilt.stderr}`)
+
+      return {
+        out,
+        was: namesIn(xml),
+        now: namesIn(await readFile(path.join(out, "build", `${pkg}.xml`), "utf8")),
+        said: unpacked.stdout + unpacked.stderr,
+      }
+    }
+
+    const scripts = (out, ...parts) =>
+      readJSON(path.join(out, "src", "scripts", ...parts, "scripts.json"))
+    const names = list => list.map(e => e.name)
+
+    describe("at the top level, where directories build last", () => {
+      let trip
+
+      before(async() => {
+        trip = await roundTrip("TopOrder", [
+          group("Before", script("b1")),
+          script("Lead"),
+          group("Between", script("m1"), group("Deeper", script("m2"))),
+          script("Trail"),
+          group("After", script("a1")),
+        ])
+      })
+
+      it("keeps a folder with an item after it in the JSON", async() => {
+        const top = await scripts(trip.out)
+
+        assert.deepEqual(names(top), ["Before", "Lead", "Between", "Trail"])
+        assert.deepEqual(names(top[0].children), ["b1"])
+        assert.deepEqual(names(top[2].children), ["m1", "Deeper"])
+        assert.deepEqual(names(top[2].children[1].children), ["m2"])
+      })
+
+      it("gives no directory to a folder kept in the JSON", async() => {
+        assert.ok(!await exists(path.join(trip.out, "src", "scripts", "Before")))
+        assert.ok(!await exists(path.join(trip.out, "src", "scripts", "Between")))
+      })
+
+      it("puts their scripts beside the JSON", async() => {
+        for(const name of ["b1", "m1", "m2", "Lead", "Trail"])
+          assert.ok(await exists(path.join(trip.out, "src", "scripts", `${name}.lua`)), name)
+      })
+
+      it("gives a directory to a folder after the last item", async() => {
+        assert.deepEqual(names(await scripts(trip.out, "After")), ["a1"])
+      })
+
+      it("rebuilds in the order the package had", () => {
+        assert.deepEqual(trip.now, trip.was)
+      })
+    })
+
+    describe("inside a folder, where directories build first", () => {
+      let trip
+
+      before(async() => {
+        trip = await roundTrip("NestedOrder", [
+          group("Outer",
+            group("Before", script("b1")),
+            script("Lead"),
+            group("Between", script("m1")),
+            script("Trail"),
+            group("After", script("a1"), group("Deeper", script("a2")))),
+        ])
+      })
+
+      it("gives a directory to a folder ahead of the first item", async() => {
+        assert.deepEqual(names(await scripts(trip.out, "Outer", "Before")), ["b1"])
+      })
+
+      it("keeps a folder with an item ahead of it in the JSON", async() => {
+        const outer = await scripts(trip.out, "Outer")
+
+        assert.deepEqual(names(outer), ["Lead", "Between", "Trail", "After"])
+        assert.deepEqual(names(outer[1].children), ["m1"])
+        assert.deepEqual(names(outer[3].children), ["a1", "Deeper"])
+        assert.ok(!await exists(path.join(trip.out, "src", "scripts", "Outer", "Between")))
+        assert.ok(!await exists(path.join(trip.out, "src", "scripts", "Outer", "After")))
+      })
+
+      it("rebuilds in the order the package had", () => {
+        assert.deepEqual(trip.now, trip.was)
+      })
+    })
+
+    describe("a level of folders alone", () => {
+      it("gives every one a directory, at the top and inside a folder", async() => {
+        const trip = await roundTrip("FoldersOnly", [
+          group("Solo", group("Inner", script("s1"))),
+        ])
+
+        assert.deepEqual(names(await scripts(trip.out, "Solo", "Inner")), ["s1"])
+        assert.ok(!await exists(path.join(trip.out, "src", "scripts", "scripts.json")))
+        assert.deepEqual(trip.now, trip.was)
+      })
+    })
+
+    describe("folders and items in two runs", () => {
+      // With each kind in one run the XML reads as two lists, not one, and
+      // which run came first is all that says where the folders were.
+      it("gives directories to top-level folders that follow the items", async() => {
+        const trip = await roundTrip("RunsTopAfter", [
+          script("one"), script("two"), group("Late", script("l1")),
+        ])
+
+        assert.deepEqual(names(await scripts(trip.out)), ["one", "two"])
+        assert.deepEqual(names(await scripts(trip.out, "Late")), ["l1"])
+        assert.deepEqual(trip.now, trip.was)
+      })
+
+      it("keeps top-level folders that lead the items in the JSON", async() => {
+        const trip = await roundTrip("RunsTopBefore", [
+          group("Early", script("e1")), script("one"), script("two"),
+        ])
+
+        assert.deepEqual(names(await scripts(trip.out)), ["Early", "one", "two"])
+        assert.ok(!await exists(path.join(trip.out, "src", "scripts", "Early")))
+        assert.deepEqual(trip.now, trip.was)
+      })
+
+      it("gives directories to a folder's folders that lead its items", async() => {
+        const trip = await roundTrip("RunsInBefore", [
+          group("Outer", group("Early", script("e1")), script("one"), script("two")),
+        ])
+
+        assert.deepEqual(names(await scripts(trip.out, "Outer")), ["one", "two"])
+        assert.deepEqual(names(await scripts(trip.out, "Outer", "Early")), ["e1"])
+        assert.deepEqual(trip.now, trip.was)
+      })
+
+      it("keeps a folder's folders that follow its items in the JSON", async() => {
+        const trip = await roundTrip("RunsInAfter", [
+          group("Outer", script("one"), script("two"), group("Late", script("l1"))),
+        ])
+
+        assert.deepEqual(names(await scripts(trip.out, "Outer")), ["one", "two", "Late"])
+        assert.ok(!await exists(path.join(trip.out, "src", "scripts", "Outer", "Late")))
+        assert.deepEqual(trip.now, trip.was)
+      })
+    })
+
+    describe("folders that share a name", () => {
+      // A build reads a JSON folder named after a directory beside it as that
+      // directory's own settings, and makes one folder of the two.
+      it("keeps both in the JSON when the first is kept there", async() => {
+        const trip = await roundTrip("SameTop", [
+          group("G", script("one")), script("Lead"), group("G", script("two")),
+        ])
+        const top = await scripts(trip.out)
+
+        assert.deepEqual(names(top), ["G", "Lead", "G"])
+        assert.deepEqual(names(top[0].children), ["one"])
+        assert.deepEqual(names(top[2].children), ["two"])
+        assert.ok(!await exists(path.join(trip.out, "src", "scripts", "G")))
+        assert.doesNotMatch(trip.said, /merged/)
+        assert.deepEqual(trip.now, trip.was)
+      })
+
+      it("merges the second into the first one's directory, with a warning", async() => {
+        const trip = await roundTrip("SameNested", [
+          group("Outer", group("G", script("one")), script("Lead"), group("G", script("two"))),
+        ])
+
+        assert.deepEqual(names(await scripts(trip.out, "Outer")), ["Lead"])
+        assert.deepEqual(names(await scripts(trip.out, "Outer", "G")), ["one", "two"])
+        assert.match(trip.said, /'G'.*merged/)
+        assert.deepEqual(trip.now, ["Outer", "G", "one", "two", "Lead"])
+      })
+
+      it("keeps names apart that differ only by case", async() => {
+        const trip = await roundTrip("SameCase", [
+          group("Outer", group("Menu", script("one")), script("Lead"), group("menu", script("two"))),
+        ])
+        const outer = await scripts(trip.out, "Outer")
+
+        assert.deepEqual(names(outer), ["Lead", "menu"])
+        assert.deepEqual(names(outer[1].children), ["two"])
+        assert.deepEqual(names(await scripts(trip.out, "Outer", "Menu")), ["one"])
+        assert.doesNotMatch(trip.said, /merged/)
+        assert.deepEqual(trip.now, trip.was)
+      })
+    })
+
+    describe("a project muddy built", () => {
+      // What muddy builds already has every directory where a build puts it,
+      // so its folders all come back as directories.
+      it("unpacks with every folder as a directory", async() => {
+        const trip = await roundTrip("BuiltShape", [
+          script("top1"),
+          script("top2"),
+          group("Zeta", group("Sub", script("z1")), script("z2")),
+        ])
+
+        assert.deepEqual(names(await scripts(trip.out)), ["top1", "top2"])
+        assert.deepEqual(names(await scripts(trip.out, "Zeta")), ["z2"])
+        assert.deepEqual(names(await scripts(trip.out, "Zeta", "Sub")), ["z1"])
+        assert.deepEqual(trip.now, trip.was)
+      })
     })
   })
 
@@ -1160,8 +1444,6 @@ describe("unpack command", () => {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
         "<!DOCTYPE MudletPackage>",
         "<MudletPackage version=\"1.001\"><TriggerPackage>",
-        group("G", leaf("one", "-- one")),
-        group("G", leaf("two", "-- two")),
         group("Combat/Healing", leaf("heal", "-- heal")),
         group("..", leaf("dots", "-- dots")),
         group("", leaf("anon", "-- anon")),
@@ -1174,6 +1456,9 @@ describe("unpack command", () => {
         leaf("", "-- nameless"),
         leaf("c d", "-- cd"),
         leaf("c_d", ""),
+        // After the last item, where a directory keeps a folder's place.
+        group("G", leaf("one", "-- one")),
+        group("G", leaf("two", "-- two")),
         "</TriggerPackage></MudletPackage>",
       ].join("\n")
 

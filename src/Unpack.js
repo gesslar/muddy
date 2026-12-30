@@ -238,6 +238,13 @@ export default class Unpack {
    * @type {Map<string, {directory: DirectoryObject, kind: string, entries: Array<object>}>}
    */
   #pending = new Map()
+  /**
+   * Names of the folders kept as JSON entries in each directory, keyed by
+   * path, so no directory beside them takes one of those names.
+   *
+   * @type {Map<string, Set<string>>}
+   */
+  #listed = new Map()
   /** @type {Map<string, string>} See {@link Unpack.#bareFolder}. */
   #bareFolders = new Map()
 
@@ -435,7 +442,7 @@ export default class Unpack {
       glog.info(c`Unpacking {${kind}}${kind}{/}`)
 
       const kindDirectory = srcDirectory.getDirectory(kind)
-      await this.#writeNodes(single, kind, nodes, kindDirectory)
+      await this.#writeNodes(single, kind, nodes, kindDirectory, true)
       await this.#writePending()
     }
 
@@ -475,10 +482,11 @@ export default class Unpack {
       ])
     }
 
-    return [
-      ...tag(node[leafTag], false),
-      ...tag(node[groupTag], true),
-    ]
+    // Collapsed form: each tag is one run, and the node's keys keep the order
+    // the two runs came in.
+    return Object.keys(node)
+      .filter(key => key === leafTag || key === groupTag)
+      .flatMap(key => tag(node[key], key === groupTag))
   }
 
   /**
@@ -486,21 +494,34 @@ export default class Unpack {
    * entries plus `.lua` files in this directory, folders recurse into
    * subdirectories named after the folder.
    *
+   * A build puts a level's directories on one side of the items in its JSON:
+   * after them at the top of a kind, ahead of them inside a folder. A folder
+   * on the other side of an item would move when rebuilt, so it stays in the
+   * JSON as an entry, its contents as `children`.
+   *
    * @private
    * @param {string} single - The singular module type
    * @param {string} kind - The plural module type
    * @param {Array<{node: object, isFolder: boolean}>} nodes - Nodes at this level
    * @param {DirectoryObject} directory - The directory for this level
+   * @param {boolean} [top] - Whether this is the top level of the kind
    * @returns {Promise<void>}
    */
-  #writeNodes = async(single, kind, nodes, directory) => {
+  #writeNodes = async(single, kind, nodes, directory, top=false) => {
     const entries = this.#entriesFor(kind, directory)
 
-    for(const {node, isFolder} of nodes) {
+    const items = nodes.map(({isFolder}) => !isFolder)
+    const first = items.indexOf(true)
+    const last = items.lastIndexOf(true)
+    const keepsPlace = index =>
+      first === -1 || (top ? index > last : index < first)
+
+    for(const [index, {node, isFolder}] of nodes.entries()) {
       if(isFolder) {
         const name = field(node, "name")
 
-        const placement = this.#directoryFor(directory, name)
+        const placement =
+          this.#directoryFor(directory, name, keepsPlace(index))
 
         if(placement) {
           if(placement === "new") {
@@ -579,21 +600,42 @@ export default class Unpack {
    * name shares that directory, merged, as muddler merges them on build.
    *
    * @private
+   * A folder that a directory would move stays in the JSON too. A build
+   * reads a JSON folder named after a directory beside it as that directory's
+   * own settings, so the two never share a name: whichever comes second
+   * follows the first.
+   *
+   * @private
    * @param {DirectoryObject} directory - The parent directory
    * @param {string} name - The folder name
+   * @param {boolean} [keepsPlace] - Whether a directory builds where the
+   *   folder is
    * @returns {"new"|"merge"|false} Whether the folder gets a directory of its
    *   own, shares one with a same-named sibling, or stays in the JSON
    */
-  #directoryFor = (directory, name) => {
+  #directoryFor = (directory, name, keepsPlace=true) => {
     if(!name || FileSystem.sanitize(name) !== name)
       return false
+
+    if(!this.#listed.has(directory.path))
+      this.#listed.set(directory.path, new Set())
+
+    const listed = this.#listed.get(directory.path)
+    const held = this.#claims.get(directory.path)?.get(name.toLowerCase())
+    const shared = held?.as === "directory" && held.name === name
+
+    if(listed.has(name) || !(keepsPlace || shared)) {
+      listed.add(name)
+
+      return false
+    }
 
     const prior = this.#claim(directory, name, "directory", name)
 
     if(!prior)
       return "new"
 
-    if(prior.as === "directory" && prior.name === name) {
+    if(shared) {
       glog.warn(
         `Folder '${name}' appears more than once in `+
         `${directory.relativeTo(this.#projectDirectory)}; merged their contents.`

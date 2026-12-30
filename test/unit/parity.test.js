@@ -509,11 +509,13 @@ describe("muddler parity", () => {
       unpacked = await muddy("unpack", mpackage, out, "--no-helper")
       assert.equal(unpacked.code, 0, `unpack failed: ${unpacked.all}`)
 
-      const read = async(...parts) => JSON.parse(
-        await readFile(path.join(out, "src", "keys", ...parts, "keys.json"), "utf8")
+      // The folder comes ahead of the top level's keys, where a directory
+      // would build after them, so it is an entry in the JSON.
+      const top = JSON.parse(
+        await readFile(path.join(out, "src", "keys", "keys.json"), "utf8")
       )
 
-      keys = [...await read(), ...await read("OldGroup")]
+      keys = [...top, ...top.find(k => k.name === "OldGroup").children]
     })
 
     const named = name => keys.find(k => k.name === name)
