@@ -121,9 +121,14 @@ describe("Trigger", () => {
       })
     }
 
+    // Regression: ["regex"] was reported as the unknown type 'regex', which
+    // is a type, and the message named no trigger.
     for(const type of [0, 1, 6, true, false, [], ["regex"], {}]) {
       it(`should reject a type that is ${JSON.stringify(type)}, not a name`, () => {
-        assert.throws(() => codeFor(type), /Unknown pattern type/)
+        assert.throws(
+          () => codeFor(type),
+          /Trigger 'test' has a pattern whose type is not a name/
+        )
       })
     }
 
@@ -213,7 +218,7 @@ describe("Trigger", () => {
       })
     }
 
-    it("should take text that is empty, as Mudlet does", () => {
+    it("should take text that is empty", () => {
       for(const type of ["substring", "regex", "begin", "exact", "lua", "spacer"])
         assert.deepEqual(triggerWith([{pattern: "", type}]).regexCodeList, [""])
     })
@@ -272,6 +277,17 @@ describe("Trigger", () => {
       ["ANSI_COLORS_F{002}_B{000}", "ANSI_COLORS_F{002}_B{000}", "yes", "yes"],
       ["ANSI_COLORS_F{IGNORE}_B{7}", "ANSI_COLORS_F{IGNORE}_B{007}", "no", "yes"],
       ["ANSI_COLORS_F{DEFAULT}_B{IGNORE}", "ANSI_COLORS_F{DEFAULT}_B{IGNORE}", "yes", "no"],
+      // The spelling Mudlet's own exports use, in its older numbering.
+      ["FG6BG2", "ANSI_COLORS_F{002}_B{000}", "yes", "yes"],
+      ["FG2BG0", "ANSI_COLORS_F{000}_B{DEFAULT}", "yes", "yes"],
+      ["FG0BG-2", "ANSI_COLORS_F{DEFAULT}_B{IGNORE}", "yes", "no"],
+      ["FG-2BG4", "ANSI_COLORS_F{IGNORE}_B{001}", "no", "yes"],
+      ["FG-1BG16", "ANSI_COLORS_F{DEFAULT}_B{007}", "yes", "yes"],
+      ["FG15BG1", "ANSI_COLORS_F{015}_B{008}", "yes", "yes"],
+      ["FG17BG255", "ANSI_COLORS_F{017}_B{255}", "yes", "yes"],
+      ["FG006BG002", "ANSI_COLORS_F{002}_B{000}", "yes", "yes"],
+      // Mudlet looks for it anywhere in the text.
+      ["xFG6BG2y", "ANSI_COLORS_F{002}_B{000}", "yes", "yes"],
     ]
 
     for(const [typed, stored, fg, bg] of readable) {
@@ -294,6 +310,25 @@ describe("Trigger", () => {
       assert.deepEqual(trigger.regexCodeList, ["ANSI_COLORS_F{002}_B{000}"])
     })
 
+    // Mudlet's exports number the first sixteen colours their own way, and
+    // every colour after them as ANSI does (XMLimport::remapColorsToAnsiNumber).
+    it("should read every number of Mudlet's older numbering", () => {
+      const ansi = {
+        1: 8, 2: 0, 3: 9, 4: 1, 5: 10, 6: 2, 7: 11, 8: 3,
+        9: 12, 10: 4, 11: 13, 12: 5, 13: 14, 14: 6, 15: 15, 16: 7,
+      }
+
+      for(let n = 1; n <= 255; n++) {
+        const expected = String(ansi[n] ?? n).padStart(3, "0")
+
+        assert.deepEqual(
+          colourTrigger(`FG${n}BG${n}`).regexCodeList,
+          [`ANSI_COLORS_F{${expected}}_B{${expected}}`],
+          `FG${n}`
+        )
+      }
+    })
+
     it("should pack every ANSI colour number", () => {
       for(let n = 0; n <= 255; n++) {
         const padded = String(n).padStart(3, "0")
@@ -313,7 +348,9 @@ describe("Trigger", () => {
       "2.5,0", "2,0.0", "1e2,0", "0x10,0", "256,0", "0,256", "999,999",
       "99999999999999999999,0", "２,０", "2,0x", "x2,0", "#00ff00,#000000",
       "IGNORED,0", "DEFAULTS,0", "NONE,0", "IGNORE", "DEFAULT",
-      "FG2BG0", "ANSI_COLORS_F{2}", "ANSI_COLORS_B{0}", "ANSI_COLORS_F{}_B{}",
+      "FG2", "BG0", "FGBG", "FG2BG", "FGxBG0", "fg6bg2", "FG6 BG2", "FG256BG0",
+      "FG0BG256", "FG-3BG0", "FG0BG-3", "FG2.5BG0",
+      "ANSI_COLORS_F{2}", "ANSI_COLORS_B{0}", "ANSI_COLORS_F{}_B{}",
       "ANSI_COLORS_F{2}_B{0} ", " ANSI_COLORS_F{2}_B{0}",
       "ANSI_COLORS_F{2}_B{0}x", "ANSI_COLORS_F{2},B{0}",
       "ANSI_COLORS_F{256}_B{0}", "ANSI_COLORS_F{-1}_B{0}",
@@ -428,8 +465,29 @@ describe("Trigger", () => {
         assert.equal(trigger.isColorTriggerBg, "yes")
       })
 
+      // Regression: a friendly "2,0" in Mudlet's own lists set both flags
+      // and was written as typed, which Mudlet cannot match.
+      it("should hold a colour in Mudlet's own lists to the same spelling", () => {
+        const {glog, warnings} = quietGlog()
+        const trigger = new Trigger({
+          name: "test",
+          regexCodeList: ["2,0", "FG6BG-2", "2,0", "red,blue"],
+          regexCodePropertyList: [
+            PATTERN_TYPES.color, PATTERN_TYPES.color, PATTERN_TYPES.substring,
+            PATTERN_TYPES.color,
+          ],
+        }, glog)
+
+        assert.deepEqual(trigger.regexCodeList, [
+          "ANSI_COLORS_F{002}_B{000}", "ANSI_COLORS_F{002}_B{IGNORE}", "2,0",
+          "red,blue",
+        ])
+        assert.equal(warnings().length, 1)
+        assert.match(warnings()[0], /colour pattern 'red,blue'/)
+      })
+
       it("should stay off for lists that hold no readable colour", () => {
-        for(const text of ["2,0x", "", "FG2BG0"]) {
+        for(const text of ["2,0x", "", "FG2BG"]) {
           const trigger = new Trigger({
             name: "test",
             regexCodeList: [text],
@@ -467,8 +525,15 @@ describe("Trigger", () => {
         assert.equal(friendlyColorPattern("ANSI_COLORS_F{000}_B{255}"), "0,255")
       })
 
+      it("should write either spelling from the one Mudlet exports", () => {
+        assert.equal(friendlyColorPattern("FG6BG2"), "2,0")
+        assert.equal(friendlyColorPattern("FG0BG-2"), "DEFAULT,IGNORE")
+        assert.equal(friendlyColorPattern("FG-2BG16"), "IGNORE,7")
+        assert.equal(storedColorPattern("FG6BG2"), "ANSI_COLORS_F{002}_B{000}")
+      })
+
       it("should give nothing for text that is neither", () => {
-        for(const text of ["", "2", "red,blue", "256,0", "FG2BG0", "ansi_colors_f{2}_b{0}"]) {
+        for(const text of ["", "2", "red,blue", "256,0", "FG2BG", "FG256BG0", "ansi_colors_f{2}_b{0}"]) {
           assert.equal(storedColorPattern(text), null, text)
           assert.equal(friendlyColorPattern(text), null, text)
         }

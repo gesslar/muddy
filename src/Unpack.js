@@ -843,16 +843,25 @@ export default class Unpack {
         const keyCode = parseInt(text(node.keyCode), 10)
         const keyModifier = parseInt(text(node.keyModifier), 10)
 
+        // Mudlet takes a code below zero, or past Qt's last key, for no key
+        // at all, and its older versions wrote -1 for every key folder.
+        const bound = keyCode > 0 && keyCode < KEY_UNKNOWN
+        const modifier = keyModifier > 0 ? keyModifier : 0
+
         definition.keys = this.#reverseKeys(
-          keyCode, keyModifier, definition.name
+          bound ? keyCode : 0, modifier, definition.name
         )
 
-        // A key with no name still has its codes. Kept as they are, they
-        // rebuild to the same binding.
-        if(definition.keys === "" && keyCode && keyCode !== KEY_UNKNOWN) {
-          definition.keyCode = keyCode
-          definition.keyModifier = keyModifier || 0
-        }
+        // A key with no name still has its codes, and so does a modifier with
+        // none. Kept as they are, they rebuild to the same binding.
+        const unnamed = KEY_MODIFIER_NAMES
+          .reduce((rest, [bit]) => rest & ~bit, modifier)
+
+        if(bound && definition.keys === "")
+          definition.keyCode = String(keyCode)
+
+        if(bound && (definition.keys === "" || unnamed !== 0))
+          definition.keyModifier = String(modifier)
 
         break
       }

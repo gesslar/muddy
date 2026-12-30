@@ -76,9 +76,6 @@ function translate(object, glog) {
     )
   }
 
-  for(const {field} of TIME_PARTS)
-    delete result[field]
-
   return result
 }
 

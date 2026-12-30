@@ -53,9 +53,45 @@ const COLOR_PART = String.raw`(\d+|DEFAULT|IGNORE)`
 // The friendly spelling of a colour pattern: "<fg>,<bg>", e.g. "2,0".
 const COLOR_PAIR = new RegExp(String.raw`^\s*${COLOR_PART}\s*,\s*${COLOR_PART}\s*$`, "i")
 
-// The spelling Mudlet stores and reads back (TTrigger::decodeColorPatternText).
-// Unpacking hands patterns over in this form, so packing accepts it as well.
+// The spelling Mudlet holds once a package is loaded, and reads from a package
+// as it stands (TTrigger::decodeColorPatternText). muddy writes this one.
 const COLOR_STORED = new RegExp(String.raw`^ANSI_COLORS_F\{${COLOR_PART}\}_B\{${COLOR_PART}\}$`)
+
+// The spelling Mudlet's own exports and save files use, e.g. "FG6BG2", in a
+// numbering older than ANSI's that it converts as it reads
+// (XMLimport::remapColorsToAnsiNumber). Mudlet looks for it anywhere in the
+// text, so this does too.
+const COLOR_SAVED = /FG(-?\d+)BG(-?\d+)/
+
+// The old numbering's sixteen colours, as the ANSI numbers they stand for.
+// Every other number is already ANSI.
+const SAVED_TO_ANSI = Object.freeze({
+  1: 8, 2: 0, 3: 9, 4: 1, 5: 10, 6: 2, 7: 11, 8: 3,
+  9: 12, 10: 4, 11: 13, 12: 5, 13: 14, 14: 6, 15: 15, 16: 7,
+})
+
+// What the old numbering wrote for "any colour" and "the default colour". -1
+// is Mudlet's own number for the default, which it also takes as written.
+const SAVED_IGNORED = -2
+const SAVED_DEFAULTS = Object.freeze([0, -1])
+
+/**
+ * Reads one side of a colour pattern in the spelling Mudlet exports.
+ *
+ * @param {string} text - The side's number, in the old numbering.
+ * @returns {number | string} The ANSI number, or "IGNORE" or "DEFAULT".
+ */
+function savedSide(text) {
+  const number = Number(text)
+
+  if(number === SAVED_IGNORED)
+    return COLOR_IGNORED
+
+  if(SAVED_DEFAULTS.includes(number))
+    return "DEFAULT"
+
+  return SAVED_TO_ANSI[number] ?? number
+}
 
 const COLOR_IGNORED = "IGNORE"
 
@@ -67,12 +103,13 @@ const DEFAULT_HIGHLIGHT_FG = "#ff0000"
 const DEFAULT_HIGHLIGHT_BG = "#ffff00"
 
 /**
- * Reads a colour pattern in either spelling into its two sides.
+ * Reads a colour pattern in any of its spellings into its two sides.
  *
- * @param {string} pattern - The pattern text, "2,0" or "ANSI_COLORS_F{002}_B{000}".
- * @returns {{fg: string, bg: string} | null} The two sides, numbers without
- *   padding, or null when the text is neither spelling or names a colour
- *   number there is no colour for.
+ * @param {string} pattern - The pattern text: "2,0", "ANSI_COLORS_F{002}_B{000}"
+ *   or, from a package Mudlet exported, "FG6BG2".
+ * @returns {{fg: string, bg: string} | null} The two sides, as ANSI numbers
+ *   without padding, or null when the text is none of the spellings or names
+ *   a colour number there is no colour for.
  */
 function colorSides(pattern) {
   // Text only: a list such as ["2", "0"] would otherwise be read as "2,0".
@@ -80,25 +117,30 @@ function colorSides(pattern) {
     return null
 
   const match = COLOR_STORED.exec(pattern) ?? COLOR_PAIR.exec(pattern)
+  const saved = match ? null : COLOR_SAVED.exec(pattern)
 
-  if(!match)
+  if(!match && !saved)
     return null
 
-  const [fg, bg] = match
-    .slice(1)
-    .map(side => /^\d+$/.test(side) ? Number(side) : side.toUpperCase())
+  const [fg, bg] = saved
+    ? saved.slice(1).map(savedSide)
+    : match
+      .slice(1)
+      .map(side => /^\d+$/.test(side) ? Number(side) : side.toUpperCase())
+  const noColor = side =>
+    typeof side === "number" && (side < 0 || side > COLOR_MAX)
 
-  if([fg, bg].some(side => typeof side === "number" && side > COLOR_MAX))
+  if(noColor(fg) || noColor(bg))
     return null
 
   return {fg: String(fg), bg: String(bg)}
 }
 
 /**
- * Writes a colour pattern the way Mudlet stores it, numbers padded to three
- * digits as its own export pads them (TTrigger::createColorPatternText).
+ * Writes a colour pattern the way Mudlet holds it, numbers padded to three
+ * digits as Mudlet pads them (TTrigger::createColorPatternText).
  *
- * @param {string} pattern - The pattern text, in either spelling.
+ * @param {string} pattern - The pattern text, in any spelling.
  * @returns {string | null} The stored spelling, e.g. "ANSI_COLORS_F{002}_B{000}",
  *   or null when the text is not a colour pattern.
  */
@@ -117,7 +159,7 @@ export function storedColorPattern(pattern) {
  * Writes a colour pattern the way an author does: "<fg>,<bg>". The inverse of
  * {@link storedColorPattern}, used when unpacking.
  *
- * @param {string} pattern - The pattern text, in either spelling.
+ * @param {string} pattern - The pattern text, in any spelling.
  * @returns {string | null} The friendly spelling, e.g. "2,0", or null when the
  *   text is not a colour pattern.
  */
@@ -150,6 +192,11 @@ function storedPattern(entry, owner, glog) {
     typeof key === "string" && Object.hasOwn(table, key) ? table[key] : undefined
   const code = own(PATTERN_TYPES, own(PATTERN_TYPE_ALIASES, type) ?? type)
 
+  Valid.assert(
+    typeof type === "string",
+    `Trigger '${owner}' has a pattern whose type is not a name, such as `+
+    `"regex".`
+  )
   Valid.assert(code !== undefined, `Unknown pattern type '${type}'`)
 
   // Mudlet matches a prompt on the prompt itself and keeps no text for it.
@@ -164,31 +211,45 @@ function storedPattern(entry, owner, glog) {
   if(code !== PATTERN_TYPES.color)
     return {text: entry.pattern, code}
 
-  const stored = storedColorPattern(entry.pattern)
+  return {text: storedColorText(entry.pattern, owner, glog), code}
+}
+
+/**
+ * Turns a colour pattern's text into the spelling Mudlet holds, warning about
+ * text Mudlet would match nothing with.
+ *
+ * @param {string} pattern - The pattern text, in any spelling.
+ * @param {string} owner - The trigger's name, for messages.
+ * @param {import("@gesslar/toolkit").Glog} [glog] - Logger for warnings.
+ * @returns {string} The stored spelling, or the text as given when it is not
+ *   a colour pattern.
+ */
+function storedColorText(pattern, owner, glog) {
+  const stored = storedColorPattern(pattern)
 
   // Like an unknown key, this still builds: the package loads, and the
   // pattern is plainly wrong where the author can see and fix it.
   if(stored === null) {
     glog?.warn(
-      `Trigger '${owner}' colour pattern '${entry.pattern}' is not `+
+      `Trigger '${owner}' colour pattern '${pattern}' is not `+
       `"<fg>,<bg>", each an ANSI colour number from 0 to ${COLOR_MAX}, `+
       `DEFAULT or IGNORE — Mudlet will not match it.`
     )
 
-    return {text: entry.pattern, code}
+    return pattern
   }
 
   const {fg, bg} = colorSides(stored)
 
   if(fg === COLOR_IGNORED && bg === COLOR_IGNORED) {
     glog?.warn(
-      `Trigger '${owner}' colour pattern '${entry.pattern}' ignores both `+
+      `Trigger '${owner}' colour pattern '${pattern}' ignores both `+
       `the foreground and the background — Mudlet needs at least one `+
       `colour to match.`
     )
   }
 
-  return {text: stored, code}
+  return stored
 }
 
 // Muddler JSON field name → Mudlet XML field name
@@ -233,6 +294,18 @@ function translate(object, glog) {
     result.regexCodeList = stored.map(p => p.text)
     result.regexCodePropertyList = stored.map(p => p.code)
     delete result.patterns
+  } else if(
+    Array.isArray(result.regexCodeList) &&
+    Array.isArray(result.regexCodePropertyList)
+  ) {
+    // Mudlet's own two lists, given outright. Their colour patterns are held
+    // to the same spelling as any other.
+    result.regexCodeList = result.regexCodeList.map((text, index) =>
+      result.regexCodePropertyList[index] === PATTERN_TYPES.color &&
+      typeof text === "string"
+        ? storedColorText(text, result.name, glog)
+        : text
+    )
   }
 
   // Map friendly field names to internal names

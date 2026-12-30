@@ -157,12 +157,49 @@ describe("Key", () => {
     })
 
     it("should take a zero as a code, not as nothing", () => {
-      assert.deepEqual(
-        bind({keys: "ctrl+g", keyCode: 0, keyModifier: 0}),
-        {keyCode: 0, keyModifier: 0, warnings: []}
-      )
+      const bound = bind({keys: "ctrl+g", keyCode: 0, keyModifier: 0})
+
+      assert.deepEqual([bound.keyCode, bound.keyModifier], [0, 0])
       assert.equal(bind({keys: "ctrl+g", keyCode: "0"}).keyCode, 0)
     })
+
+    // Regression: a code that is no key at all built without a word, where a
+    // binding with no chord had always been warned about.
+    for(const keyCode of [0, "0", KEY_UNKNOWN, String(KEY_UNKNOWN)]) {
+      it(`should warn that the key code ${JSON.stringify(keyCode)} is no key`, () => {
+        const bound = bind({keyCode})
+
+        assert.equal(bound.warnings.length, 1)
+        assert.match(bound.warnings[0], /Key 'K' keyCode \d+ is no key/)
+      })
+    }
+
+    it("should not warn about a modifier of zero", () => {
+      assert.deepEqual(bind({keyCode: 71, keyModifier: 0}).warnings, [])
+    })
+
+    // Mudlet takes a key code past Qt's last one for no key, and reads both
+    // numbers as 32-bit integers.
+    it("should take each code at its limit", () => {
+      assert.equal(bind({keyCode: KEY_UNKNOWN - 1}).keyCode, KEY_UNKNOWN - 1)
+      assert.equal(bind({keyCode: 71, keyModifier: 0x7fffffff}).keyModifier, 0x7fffffff)
+    })
+
+    const tooBig = [
+      ["keyCode", KEY_UNKNOWN + 1], ["keyCode", String(KEY_UNKNOWN + 1)],
+      ["keyCode", 0x7fffffff], ["keyCode", 2 ** 32], ["keyCode", 1099511627776],
+      ["keyModifier", 0x80000000], ["keyModifier", String(0x80000000)],
+      ["keyModifier", 2 ** 32], ["keyModifier", 2 ** 40],
+    ]
+
+    for(const [field, value] of tooBig) {
+      it(`should reject ${field}: ${JSON.stringify(value)}, which is past its limit`, () => {
+        assert.throws(
+          () => bind({keys: "g", [field]: value}),
+          new RegExp(`Key 'K' ${field} must be a whole number from 0 to \\d+`)
+        )
+      })
+    }
 
     it("should fall back to the chord for a code left empty or null", () => {
       for(const blank of ["", null, undefined]) {
@@ -232,6 +269,11 @@ describe("Key", () => {
       )
     })
 
+    it("should not warn about a folder whose code is no key", () => {
+      assert.deepEqual(bind({isFolder: "yes", keyCode: KEY_UNKNOWN}).warnings, [])
+      assert.deepEqual(bind({isFolder: "yes", keyCode: 0}).warnings, [])
+    })
+
     it("should take codes given outright on a folder", () => {
       assert.deepEqual(
         bind({isFolder: "yes", keyCode: 71, keyModifier: CTRL}),
@@ -250,6 +292,24 @@ describe("Key", () => {
         bind({keys: "K"}),
         {keyCode: KEY_CODES.K, keyModifier: 0, warnings: []}
       )
+    })
+
+    // Keyboards differ from country to country, so a symbol is bound with the
+    // modifiers the author wrote and no others. muddler adds shift here, as a
+    // US keyboard would need.
+    it("should bind a symbol with only the modifiers written", () => {
+      const {SHIFT, CTRL} = KEY_MODIFIERS
+      const cases = [
+        ["!", 0x21, 0],
+        ["shift+!", 0x21, SHIFT],
+        ["shift+1", KEY_CODES["1"], SHIFT],
+        ["?", 0x3f, 0],
+        ["ctrl+@", 0x40, CTRL],
+        ["ctrl+shift+@", 0x40, CTRL | SHIFT],
+      ]
+
+      for(const [keys, keyCode, keyModifier] of cases)
+        assert.deepEqual(bind({keys}), {keyCode, keyModifier, warnings: []}, keys)
     })
 
     it("should warn about a binding with no chord and no code", () => {

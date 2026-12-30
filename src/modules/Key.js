@@ -102,6 +102,15 @@ const parseKeys = (chord, ownerName, glog) => {
 }
 
 /**
+ * The most each code can be. Mudlet takes a key code past Qt's last one
+ * (Key_unknown) for no key at all, and reads both numbers as 32-bit integers.
+ */
+const CODE_LIMITS = Object.freeze({
+  keyCode: KEY_UNKNOWN,
+  keyModifier: 0x7fffffff,
+})
+
+/**
  * Reads a Qt code an author gave outright, as `keyCode` or `keyModifier`.
  *
  * @param {object} object - The raw definition object.
@@ -120,10 +129,12 @@ const givenCode = (object, field) => {
     ? raw
     : typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN
 
+  const max = CODE_LIMITS[field]
+
   Valid.assert(
-    Number.isSafeInteger(value) && value >= 0,
-    `Key '${object.name}' ${field} must be a whole number, the code Mudlet `+
-    `stores.`
+    Number.isSafeInteger(value) && value >= 0 && value <= max,
+    `Key '${object.name}' ${field} must be a whole number from 0 to ${max}, `+
+    `the code Mudlet stores.`
   )
 
   return value
@@ -207,6 +218,17 @@ export default class Key extends MudletModule {
 
     const keyCode = given.keyCode ?? parsed.keyCode
     const keyModifier = given.keyModifier ?? parsed.keyModifier
+
+    // A code given outright can still be no key: zero, or Qt's "unknown".
+    if(
+      this.isFolder !== "yes" && given.keyCode !== null &&
+      (keyCode === 0 || keyCode === KEY_UNKNOWN)
+    ) {
+      glog.warn(
+        `Key '${this.name}' keyCode ${keyCode} is no key — Mudlet will `+
+        `show the binding as having none, and it will not fire.`
+      )
+    }
 
     this.#meta.set("command", command)
     this.#meta.set("keys", keys)

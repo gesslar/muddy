@@ -88,8 +88,11 @@ function element(xml, name) {
   const start = xml.lastIndexOf("<", at - 1)
   const open = xml.lastIndexOf("\n", start)
   const next = xml.indexOf("<name>", at + 1)
+  const own = xml.slice(open, next === -1 ? undefined : next)
 
-  return xml.slice(open, next === -1 ? undefined : next)
+  // Up to the next module's name takes in that module's opening tag, whose
+  // attributes are not this one's. Leave that last tag off.
+  return next === -1 ? own : own.slice(0, own.lastIndexOf("<"))
 }
 
 /**
@@ -314,9 +317,10 @@ describe("muddler parity", () => {
         const keys = await json("keys", "keys.json")
         const raw = keys.find(k => k.name === "Raw")
 
+        // As strings of digits, the form the schema gives these two.
         assert.equal(raw.keys, "")
-        assert.equal(raw.keyCode, 19088743)
-        assert.equal(raw.keyModifier, 67108864)
+        assert.equal(raw.keyCode, "19088743")
+        assert.equal(raw.keyModifier, "67108864")
       })
 
       it("gives a key it can name its chord, and no codes", async() => {
@@ -349,12 +353,13 @@ describe("muddler parity", () => {
   })
 
   describe("a package Mudlet exported", () => {
-    // Mudlet pads colour numbers to three digits. A package it made must come
-    // back out of unpack and a rebuild with its colour patterns unchanged.
+    // Mudlet's exports write a colour pattern as "FG6BG2", in a numbering
+    // older than ANSI's, and convert it as they are read. A package it made
+    // must unpack to the colours it means, and rebuild to them.
     let out
 
     before(async() => {
-      const trigger = (name, pattern) => [
+      const trigger = (name, pattern, code=6) => [
         "    <Trigger isActive=\"yes\" isFolder=\"no\" isTempTrigger=\"no\" isMultiline=\"no\"",
         "     isPerlSlashGOption=\"no\" isColorizerTrigger=\"no\" isFilterTrigger=\"no\"",
         "     isSoundTrigger=\"no\" isColorTrigger=\"yes\" isColorTriggerFg=\"yes\" isColorTriggerBg=\"yes\">",
@@ -364,7 +369,7 @@ describe("muddler parity", () => {
         "      <mSoundFile/><colorTriggerFgColor>#000000</colorTriggerFgColor>",
         "      <colorTriggerBgColor>#000000</colorTriggerBgColor>",
         `      <regexCodeList><string>${pattern}</string></regexCodeList>`,
-        "      <regexCodePropertyList><integer>6</integer></regexCodePropertyList>",
+        `      <regexCodePropertyList><integer>${code}</integer></regexCodePropertyList>`,
         "    </Trigger>",
       ].join("\n")
 
@@ -373,9 +378,15 @@ describe("muddler parity", () => {
         "<!DOCTYPE MudletPackage>",
         "<MudletPackage version=\"1.001\">",
         "  <TriggerPackage>",
+        trigger("Exported", "FG6BG2"),
+        trigger("ExportedWords", "FG0BG-2"),
+        trigger("ExportedHigh", "FG208BG16"),
         trigger("Padded", "ANSI_COLORS_F{002}_B{000}"),
         trigger("Words", "ANSI_COLORS_F{DEFAULT}_B{IGNORE}"),
-        trigger("Old", "FG2BG0"),
+        trigger("Odd", "no colour here"),
+        // Text that reads as a colour, in a pattern that is not one.
+        trigger("Plain", "FG6BG2", 0),
+        trigger("PlainPair", "2,0", 1),
         "  </TriggerPackage>",
         "</MudletPackage>",
       ].join("\n")
@@ -395,25 +406,35 @@ describe("muddler parity", () => {
       assert.equal(unpacked.code, 0, `unpack failed: ${unpacked.all}`)
     })
 
-    it("unpacks a padded colour pattern to plain numbers", async() => {
+    const patternsOf = async name => {
       const triggers = JSON.parse(
         await readFile(path.join(out, "src", "triggers", "triggers.json"), "utf8")
       )
-      const patterns = name => triggers.find(t => t.name === name).patterns
 
-      assert.deepEqual(patterns("Padded"), [{pattern: "2,0", type: "color"}])
-      assert.deepEqual(patterns("Words"), [{pattern: "DEFAULT,IGNORE", type: "color"}])
+      return triggers.find(t => t.name === name).patterns
+    }
+
+    // Regression: "FG6BG2" came back as typed, and every rebuild warned that
+    // Mudlet would not match it. Read as ANSI numbers it would have been cyan
+    // on green, where it is green on black.
+    it("unpacks an exported colour pattern to the ANSI colours it means", async() => {
+      assert.deepEqual(await patternsOf("Exported"), [{pattern: "2,0", type: "color"}])
+      assert.deepEqual(await patternsOf("ExportedWords"), [{pattern: "DEFAULT,IGNORE", type: "color"}])
+      assert.deepEqual(await patternsOf("ExportedHigh"), [{pattern: "208,7", type: "color"}])
+    })
+
+    it("unpacks a padded colour pattern to plain numbers", async() => {
+      assert.deepEqual(await patternsOf("Padded"), [{pattern: "2,0", type: "color"}])
+      assert.deepEqual(await patternsOf("Words"), [{pattern: "DEFAULT,IGNORE", type: "color"}])
     })
 
     it("keeps a colour pattern it cannot read as it found it", async() => {
-      const triggers = JSON.parse(
-        await readFile(path.join(out, "src", "triggers", "triggers.json"), "utf8")
-      )
+      assert.deepEqual(await patternsOf("Odd"), [{pattern: "no colour here", type: "color"}])
+    })
 
-      assert.deepEqual(
-        triggers.find(t => t.name === "Old").patterns,
-        [{pattern: "FG2BG0", type: "color"}]
-      )
+    it("leaves text that reads as a colour alone in other patterns", async() => {
+      assert.deepEqual(await patternsOf("Plain"), [{pattern: "FG6BG2", type: "substring"}])
+      assert.deepEqual(await patternsOf("PlainPair"), [{pattern: "2,0", type: "regex"}])
     })
 
     it("unpacks dependencies it did not write", async() => {
@@ -428,10 +449,127 @@ describe("muddler parity", () => {
 
       const xml = await readFile(path.join(out, "build", "Made.xml"), "utf8")
 
+      assert.match(element(xml, "Exported"), /<string>ANSI_COLORS_F\{002\}_B\{000\}<\/string>/)
+      assert.match(element(xml, "ExportedWords"), /<string>ANSI_COLORS_F\{DEFAULT\}_B\{IGNORE\}<\/string>/)
+      assert.match(element(xml, "ExportedHigh"), /<string>ANSI_COLORS_F\{208\}_B\{007\}<\/string>/)
       assert.match(element(xml, "Padded"), /<string>ANSI_COLORS_F\{002\}_B\{000\}<\/string>/)
       assert.match(element(xml, "Words"), /<string>ANSI_COLORS_F\{DEFAULT\}_B\{IGNORE\}<\/string>/)
-      assert.match(element(xml, "Old"), /<string>FG2BG0<\/string>/)
-      assert.match(rebuilt.all, /Trigger 'Old' colour pattern 'FG2BG0'/)
+      assert.match(element(xml, "Odd"), /<string>no colour here<\/string>/)
+      assert.match(element(xml, "Plain"), /<string>FG6BG2<\/string>/)
+      assert.match(element(xml, "PlainPair"), /<string>2,0<\/string>/)
+
+      // One warning, for the one pattern Mudlet would match nothing with.
+      assert.equal(rebuilt.all.match(/colour pattern/g).length, 1)
+      assert.match(rebuilt.all, /Trigger 'Odd' colour pattern 'no colour here'/)
+    })
+  })
+
+  describe("keys from a package Mudlet exported", () => {
+    // Mudlet before 4.11 wrote -1 for the codes of every key folder and
+    // unbound key, and it still takes a code below zero or past Qt's last key
+    // for no key at all.
+    let out
+    let keys
+    let unpacked
+
+    before(async() => {
+      const key = (tag, name, keyCode, keyModifier, inner="") => [
+        `<${tag} isActive="yes" isFolder="${tag === "KeyGroup" ? "yes" : "no"}">`,
+        `<name>${name}</name><packageName></packageName><script>x = 1</script>`,
+        `<command></command><keyCode>${keyCode}</keyCode><keyModifier>${keyModifier}</keyModifier>`,
+        inner,
+        `</${tag}>`,
+      ].join("\n")
+
+      const xml = [
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+        "<!DOCTYPE MudletPackage>",
+        "<MudletPackage version=\"1.001\">",
+        "<KeyPackage>",
+        key("KeyGroup", "OldGroup", -1, -1, key("Key", "Inside", 71, 67108864)),
+        key("Key", "Unbound", -1, -1),
+        key("Key", "Unknown", 33554431, 0),
+        key("Key", "Past", 33554432, 0),
+        key("Key", "Zero", 0, 0),
+        key("Key", "NoName", 19088743, -1),
+        // Ctrl with Qt's GroupSwitch bit, which muddy has no name for.
+        key("Key", "OddModifier", 71, 67108864 + 1073741824),
+        "</KeyPackage>",
+        "</MudletPackage>",
+      ].join("\n")
+
+      const zip = new AdmZip()
+      zip.addFile("OldKeys.xml", Buffer.from(xml))
+      zip.addFile("config.lua", Buffer.from("mpackage = [[OldKeys]]\nversion = [[1.0.0]]\n"))
+
+      const mpackage = path.join(tmpDir, "OldKeys.mpackage")
+      zip.writeZip(mpackage)
+
+      out = path.join(tmpDir, "oldkeys-out")
+      unpacked = await muddy("unpack", mpackage, out, "--no-helper")
+      assert.equal(unpacked.code, 0, `unpack failed: ${unpacked.all}`)
+
+      const read = async(...parts) => JSON.parse(
+        await readFile(path.join(out, "src", "keys", ...parts, "keys.json"), "utf8")
+      )
+
+      keys = [...await read(), ...await read("OldGroup")]
+    })
+
+    const named = name => keys.find(k => k.name === name)
+
+    // Regression: these came back as "keyCode": -1, which no build accepts.
+    for(const name of ["Unbound", "Unknown", "Past", "Zero"]) {
+      it(`unpacks ${name}, which binds no key, with no codes`, () => {
+        const key = named(name)
+
+        assert.equal(key.keys, "")
+        assert.equal("keyCode" in key, false)
+        assert.equal("keyModifier" in key, false)
+      })
+    }
+
+    it("says nothing of a key that binds none", () => {
+      assert.doesNotMatch(unpacked.all, /'(Unbound|Unknown|Past|Zero|OldGroup)' is bound/)
+    })
+
+    it("unpacks a key inside an old folder as usual", () => {
+      assert.deepEqual(named("Inside"), {
+        name: "Inside", isActive: "yes", isFolder: "no", keys: "Ctrl+G",
+      })
+    })
+
+    it("drops a modifier below zero from a key it has no name for", () => {
+      const key = named("NoName")
+
+      assert.equal(key.keyCode, "19088743")
+      assert.equal(key.keyModifier, "0")
+    })
+
+    // Regression: the bit was lost without a word.
+    it("keeps a modifier that has a bit muddy cannot name", () => {
+      const key = named("OddModifier")
+
+      assert.equal(key.keys, "Ctrl+G")
+      assert.equal("keyCode" in key, false)
+      assert.equal(key.keyModifier, String(67108864 + 1073741824))
+    })
+
+    it("rebuilds every one of them", async() => {
+      const rebuilt = await muddy(out)
+      assert.equal(rebuilt.code, 0, `rebuild failed: ${rebuilt.all}`)
+
+      const xml = await readFile(path.join(out, "build", "OldKeys.xml"), "utf8")
+      const codes = name => [
+        /<keyCode>(-?\d+)<\/keyCode>/.exec(element(xml, name))[1],
+        /<keyModifier>(-?\d+)<\/keyModifier>/.exec(element(xml, name))[1],
+      ]
+
+      assert.deepEqual(codes("Inside"), ["71", "67108864"])
+      assert.deepEqual(codes("NoName"), ["19088743", "0"])
+      assert.deepEqual(codes("OddModifier"), ["71", String(67108864 + 1073741824)])
+      assert.deepEqual(codes("Unbound"), ["0", "0"])
+      assert.doesNotMatch(xml, /<keyCode>-1<|<keyModifier>-1</)
     })
   })
 
