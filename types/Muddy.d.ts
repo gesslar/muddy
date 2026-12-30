@@ -19,10 +19,16 @@ export default class Muddy {
      * @param {DirectoryObject} projectDirectory - The root directory of the project to build
      * @param {object} log - Logger instance for output
      * @param {FileObject} [mfileObject] - Optional path to an alternate mfile
+     * @param {object} [options] - Build options
+     * @param {FileObject} [options.sign] - An SSH key file to sign the package with
+     * @param {string} [options.publicKeyUrl] - Where that key is published, recorded in a signed package
      * @returns {Promise<unknown>} The result of the build process
      * @throws {Error} If execution fails at any step
      */
-    run(projectDirectory: DirectoryObject, log: object, mfileObject?: FileObject): Promise<unknown>;
+    run(projectDirectory: DirectoryObject, log: object, mfileObject?: FileObject, options?: {
+        sign?: FileObject;
+        publicKeyUrl?: string;
+    }): Promise<unknown>;
     /**
      * Configures the action builder with the processing pipeline steps.
      *

@@ -10,6 +10,7 @@ import {create} from "xmlbuilder2"
 import Disk from "./Disk.js"
 import Helper from "./Helper.js"
 import Lua from "./Lua.js"
+import Signature from "./Signature.js"
 import {
   KEY_CODE_NAMES,
   KEY_MODIFIER_NAMES,
@@ -963,12 +964,24 @@ export default class Unpack {
     // not basename — otherwise a resource in a subdirectory sharing that
     // filename (e.g. vendor/<Package>.xml) would be wrongly dropped.
     const xmlRelative = xmlFile.relativeTo(this.#temp)
+    const isSignature = file => file.relativeTo(this.#temp)
+      .split(path.sep).join("/").startsWith(`${Signature.DIRECTORY}/`)
+
+    // A signature describes the released package. A rebuild is a different
+    // package, so the old signature stays behind.
+    if(found.files.some(isSignature))
+      glog.info(
+        c`Leaving out the package's signature ({other}${Signature.DIRECTORY}/{/}): `+
+        `it belongs to the released package, and a rebuild is signed afresh.`
+      )
+
     const resources = found.files.filter(file => {
       const relative = file.relativeTo(this.#temp)
 
       return relative !== xmlRelative
         && relative !== "config.lua"
         && !relative.startsWith(".mudlet/")
+        && !isSignature(file)
     })
 
     if(resources.length === 0)
