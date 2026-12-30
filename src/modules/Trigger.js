@@ -269,6 +269,11 @@ const FIELD_MAP = Object.freeze({
 // Fields that must be numeric after translation
 const NUMERIC_FIELDS = new Set(["mStayOpen", "conditonLineDelta"])
 
+// The colours a trigger carries. One left empty is one not set.
+const COLOR_FIELDS = Object.freeze([
+  "mFgColor", "mBgColor", "colorTriggerFgColor", "colorTriggerBgColor",
+])
+
 /**
  * Translates muddler-friendly JSON field names to the internal
  * Mudlet XML field names expected by the Trigger constructor.
@@ -314,6 +319,13 @@ function translate(object, glog) {
       result[internal] = result[friendly]
       delete result[friendly]
     }
+  }
+
+  // An empty colour, as `--add` leaves the two highlight ones, takes the
+  // default.
+  for(const field of COLOR_FIELDS) {
+    if(result[field] === "" || result[field] === null)
+      delete result[field]
   }
 
   // Coerce string numerics

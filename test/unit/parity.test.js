@@ -720,6 +720,8 @@ describe("muddler parity", () => {
         /Timer 'T' minutes must be a whole number from 0 to 59/],
       ["timer-bad-time", "timers", {name: "T", time: "15:00"},
         /time must match format/],
+      ["timer-time-past-limit", "timers", {name: "T", time: "00:00:75.000"},
+        /Timer 'T' time must be from 00:00:00\.000 to 23:59:59\.999/],
       ["trigger-unknown-type", "triggers", {name: "G", patterns: [{pattern: "x", type: "regexp"}]},
         /Unknown pattern type 'regexp'/],
       ["trigger-no-text", "triggers", {name: "G", patterns: [{type: "regex"}]},

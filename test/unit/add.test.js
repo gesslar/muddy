@@ -293,6 +293,59 @@ describe("add command", () => {
     })
   })
 
+  describe("building what was added", () => {
+    // Regression: a trigger from `--add` has both highlight colours empty,
+    // and the build refused it. Whatever `--add` makes must build as made.
+    const types = ["alias", "key", "script", "timer", "trigger"]
+
+    for(const type of types) {
+      it(`should build a project holding one added ${type}`, async() => {
+        const dir = await scaffold(path.join(tmpDir, `built-${type}`))
+
+        await writeFile(
+          path.join(dir, "mfile"),
+          JSON.stringify({package: "Added", version: "1.0.0"})
+        )
+
+        const added = await add(dir, type, "one")
+        assert.equal(added.code, 0, `add failed: ${added.stdout}${added.stderr}`)
+
+        let built
+
+        try {
+          built = {...await exec("node", [CLI, dir]), code: 0}
+        } catch(err) {
+          built = {stdout: err.stdout ?? "", stderr: err.stderr ?? "", code: err.code ?? 1}
+        }
+
+        assert.equal(built.code, 0, `build failed: ${built.stdout}${built.stderr}`)
+        assert.match(
+          await readFile(path.join(dir, "build", "Added.xml"), "utf8"),
+          /<name>one<\/name>/
+        )
+      })
+    }
+
+    it("should build a project holding one of each", async() => {
+      const dir = await scaffold(path.join(tmpDir, "built-all"))
+
+      await writeFile(
+        path.join(dir, "mfile"),
+        JSON.stringify({package: "Added", version: "1.0.0"})
+      )
+
+      for(const type of types)
+        assert.equal((await add(dir, type, `my ${type}`)).code, 0, type)
+
+      await exec("node", [CLI, dir])
+
+      const xml = await readFile(path.join(dir, "build", "Added.xml"), "utf8")
+
+      for(const type of types)
+        assert.match(xml, new RegExp(`<name>my ${type}</name>`))
+    })
+  })
+
   describe("schema-shaped entries for each type", () => {
     let projectDir
 

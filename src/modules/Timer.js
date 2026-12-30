@@ -103,6 +103,15 @@ export default class Timer extends MudletModule {
     const timePattern = /^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}$/
     Valid.assert(timePattern.test(time), "time must match format hh:mm:ss.zzz")
 
+    // Mudlet reads a time past the end of a day as no time at all.
+    const parts = time.split(/[:.]/).map(Number)
+
+    Valid.assert(
+      TIME_PARTS.every(({max}, index) => parts[index] <= max),
+      `Timer '${translated.name}' time must be from 00:00:00.000 to `+
+      `23:59:59.999.`
+    )
+
     // Validate yes/no attributes
     Valid.assert(isTempTimer === "yes" || isTempTimer === "no", "isTempTimer must be 'yes' or 'no'")
     Valid.assert(isOffsetTimer === "yes" || isOffsetTimer === "no", "isOffsetTimer must be 'yes' or 'no'")

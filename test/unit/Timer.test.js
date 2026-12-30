@@ -136,6 +136,36 @@ describe("Timer", () => {
       })
     }
 
+    // Regression: a time with the right shape and a part past its limit built
+    // as written. Mudlet reads such a time as none, and never runs the timer.
+    const pastTheDay = [
+      "00:00:60.000", "00:00:75.000", "00:60:00.000", "00:99:00.000",
+      "24:00:00.000", "99:00:00.000", "99:99:99.999", "23:59:60.999",
+      "23:60:59.999", "24:59:59.999",
+    ]
+
+    for(const time of pastTheDay) {
+      it(`should reject the time ${JSON.stringify(time)}, which is past a limit`, () => {
+        assert.throws(
+          () => timeFor({time}),
+          /Timer 'T' time must be from 00:00:00\.000 to 23:59:59\.999/
+        )
+      })
+    }
+
+    for(const time of ["00:00:00.000", "23:59:59.999", "00:00:59.999", "00:59:00.000", "23:00:00.000", "00:00:00.999"]) {
+      it(`should take the time ${JSON.stringify(time)}, which is at a limit`, () => {
+        assert.equal(timeFor({time}), time)
+      })
+    }
+
+    it("should hold a folder's time to the same limits", () => {
+      assert.throws(
+        () => timeFor({isFolder: "yes", time: "00:00:75.000"}),
+        /time must be from/
+      )
+    })
+
     // A time of the wrong type is the author's mistake to hear about. It must
     // not be taken for "no time" and quietly rebuilt from the parts.
     for(const time of [0, 5, 1.5, false, true, [], {}, ["00:00:02.000"]]) {

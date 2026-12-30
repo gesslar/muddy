@@ -610,10 +610,54 @@ describe("Trigger", () => {
       assert.equal(trigger.colorTriggerBgColor, "#000000")
     })
 
+    // Regression: `--add trigger` writes both highlight colours as "", and
+    // the build refused the trigger it had just made.
+    for(const empty of ["", null, undefined]) {
+      it(`should take the highlight colour ${JSON.stringify(empty)} as not set`, () => {
+        for(const highlight of ["yes", "no"]) {
+          const trigger = new Trigger({
+            name: "test", highlight, highlightFG: empty, highlightBG: empty,
+          })
+
+          assert.equal(trigger.mFgColor, "#ff0000")
+          assert.equal(trigger.mBgColor, "#ffff00")
+        }
+      })
+
+      it(`should take Mudlet's own colour settings as not set when ${JSON.stringify(empty)}`, () => {
+        const trigger = new Trigger({
+          name: "test", mFgColor: empty, mBgColor: empty,
+          colorTriggerFgColor: empty, colorTriggerBgColor: empty,
+        })
+
+        assert.equal(trigger.mFgColor, "#ff0000")
+        assert.equal(trigger.mBgColor, "#ffff00")
+        assert.equal(trigger.colorTriggerFgColor, "#000000")
+        assert.equal(trigger.colorTriggerBgColor, "#000000")
+      })
+    }
+
+    it("should keep one colour that is set beside one that is empty", () => {
+      const trigger = new Trigger({
+        name: "test", highlight: "yes", highlightFG: "#00ff00", highlightBG: "",
+      })
+
+      assert.equal(trigger.mFgColor, "#00ff00")
+      assert.equal(trigger.mBgColor, "#ffff00")
+    })
+
+    it("should not let an empty friendly colour hide Mudlet's own setting", () => {
+      const trigger = new Trigger({
+        name: "test", highlightFG: "", mFgColor: "#0000ff",
+      })
+
+      assert.equal(trigger.mFgColor, "#0000ff")
+    })
+
     const badColours = [
-      "", " ", "red", "#fff", "#ff00", "#ff00000", "ff0000", "#gggggg",
+      " ", "red", "#fff", "#ff00", "#ff00000", "ff0000", "#gggggg",
       "# ff0000", "#ff0000 ", " #ff0000", "rgb(255,0,0)", "Transparent",
-      "TRANSPARENT", "none", 0, 255, 0xff0000, true, false, null, [], {},
+      "TRANSPARENT", "none", 0, 255, 0xff0000, true, false, [], {}, [""],
     ]
 
     for(const colour of badColours) {
