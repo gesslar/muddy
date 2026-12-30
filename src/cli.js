@@ -8,8 +8,10 @@ import process from "node:process"
 import Add from "./Add.js"
 import Generate from "./Generate.js"
 import Muddy from "./Muddy.js"
+import Signature from "./Signature.js"
 import Type from "./Type.js"
 import Unpack from "./Unpack.js"
+import Verify from "./Verify.js"
 import Watch from "./Watch.js"
 import Version from "./Version.js"
 
@@ -52,6 +54,14 @@ void (async() => {
       .option("-n, --nerd", "Nerd mode. Advanced error reporting.", false)
       .option("-m, --mfile <path>", "Path to an alternate mfile.")
       .option(
+        "--sign <key>",
+        "Sign the package with this SSH key file: a private key, or a public key whose private half is in ssh-agent."
+      )
+      .option(
+        "--public-key-url <url>",
+        "With --sign: record this https:// address in the package as where your public key is published."
+      )
+      .option(
         `-a, --add <type>`,
         `Add a new module of the given type (${Type.SINGLE.join(", ")}).`
       )
@@ -66,6 +76,27 @@ void (async() => {
       .option("--no-helper", "Do not emit a <Package>.MuddyHelper.lua watcher script.")
       .option("--readme", "Write the package description to README.md instead of mfile.")
       .action(unpack)
+
+    program
+      .command("signer")
+      .description("Report who signed a .mpackage: its key, and whether that key is published where the package says.")
+      .addArgument(new Argument("<mpackage>", "Path to the .mpackage file."))
+      .option("--json", "Print the report as JSON.", false)
+      .action(signer)
+
+    program
+      .command("verify")
+      .description("Check a signed .mpackage: its signature, its contents, and who signed it.")
+      .addArgument(new Argument("<mpackage>", "Path to the .mpackage file."))
+      .option(
+        "--fingerprint <fingerprint>",
+        "The publisher's SSH key fingerprint (SHA256:...), from a source you trust."
+      )
+      .option(
+        "--public-key-url <url>",
+        "The https:// address the publisher lists their public keys at, from a source you trust."
+      )
+      .action(verify)
 
     const versionCmd = program
       .command("version")
@@ -138,10 +169,77 @@ void (async() => {
       }
 
       if(opts.watch) {
+        if(opts.sign)
+          glog.warn(
+            `Watch mode builds are not signed, so --sign has no effect here. `+
+            `Consider running muddy with --sign and without --watch for the `+
+            `build you release.`
+          )
+
         await new Watch().run(cwd, glog, mfileObject)
       } else {
-        await new Muddy().run(cwd, glog, mfileObject)
+        // A key path is relative to where muddy was run, like any other path
+        // typed at a shell.
+        const sign = opts.sign ? new FileObject(opts.sign) : null
+        const publicKeyUrl = opts.publicKeyUrl === undefined
+          ? null
+          : Signature.publicKeyUrl(opts.publicKeyUrl)
+
+        if(publicKeyUrl !== null && sign === null)
+          glog.warn(
+            `--public-key-url is recorded in a package's signature, so it has `+
+            `no effect without --sign. Consider adding --sign <key file>.`
+          )
+
+        await new Muddy().run(cwd, glog, mfileObject, {
+          sign, publicKeyUrl: sign === null ? null : publicKeyUrl,
+        })
       }
+    }
+
+    async function verify(mpackage, options) {
+      // Pull in root opts so global flags like --nerd surface to the catch below.
+      Object.assign(opts, program.opts())
+
+      const mpackageFile = new FileObject(mpackage, new DirectoryObject("."))
+
+      if(!await mpackageFile.exists) {
+        glog.error(`No such mpackage '${mpackage}'.`)
+        process.exit(1)
+      }
+
+      const fingerprint = options.fingerprint === undefined
+        ? null
+        : Signature.fingerprint(options.fingerprint)
+
+      // The build has an option of the same name, and commander hands a
+      // shared name to whichever command it reaches first.
+      const address = options.publicKeyUrl ?? opts.publicKeyUrl
+      const publicKeyUrl = address === undefined
+        ? null
+        : Signature.publicKeyUrl(address)
+
+      const verified = await new Verify().run(
+        mpackageFile, glog, {fingerprint, publicKeyUrl}
+      )
+
+      if(!verified)
+        process.exit(1)
+    }
+
+    async function signer(mpackage, options) {
+      // Pull in root opts so global flags like --nerd surface to the catch below.
+      Object.assign(opts, program.opts())
+
+      const mpackageFile = new FileObject(mpackage, new DirectoryObject("."))
+
+      if(!await mpackageFile.exists) {
+        glog.error(`No such mpackage '${mpackage}'.`)
+        process.exit(1)
+      }
+
+      if(!await new Verify().signer(mpackageFile, glog, {json: options.json}))
+        process.exit(1)
     }
 
     async function unpack(mpackage, directory, options) {

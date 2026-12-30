@@ -9,6 +9,7 @@ import {create, fragment} from "xmlbuilder2"
 
 import Disk from "./Disk.js"
 import Lua from "./Lua.js"
+import Signature from "./Signature.js"
 import Type from "./Type.js"
 import Mfile from "./modules/Mfile.js"
 
@@ -43,6 +44,10 @@ export default class Muddy {
   #mfileObject
   /** @type {DirectoryObject} */
   #temp
+  /** @type {FileObject|null} */
+  #signingKey
+  /** @type {string|null} */
+  #publicKeyUrl
 
   /**
    * Main entry point for the Muddy package builder.
@@ -50,10 +55,13 @@ export default class Muddy {
    * @param {DirectoryObject} projectDirectory - The root directory of the project to build
    * @param {object} log - Logger instance for output
    * @param {FileObject} [mfileObject] - Optional path to an alternate mfile
+   * @param {object} [options] - Build options
+   * @param {FileObject} [options.sign] - An SSH key file to sign the package with
+   * @param {string} [options.publicKeyUrl] - Where that key is published, recorded in a signed package
    * @returns {Promise<unknown>} The result of the build process
    * @throws {Error} If execution fails at any step
    */
-  async run(projectDirectory, log, mfileObject) {
+  async run(projectDirectory, log, mfileObject, options={}) {
     Valid.type(projectDirectory, "DirectoryObject")
     Valid.type(log, "Glog")
 
@@ -62,6 +70,8 @@ export default class Muddy {
     this.#projectDirectory = projectDirectory
     this.#srcDirectory = srcDirectory
     this.#mfileObject = mfileObject ?? null
+    this.#signingKey = options?.sign ?? null
+    this.#publicKeyUrl = options?.publicKeyUrl ?? null
 
     const temp = mkdtempSync(path.join(os.tmpdir(), "muddy-"))
     this.#temp = new DirectoryObject(temp)
@@ -86,6 +96,7 @@ export default class Muddy {
   async setup(builder) {
     try {
       builder
+        .do("Check the signing key", IF, () => this.#signingKey !== null, this.#checkSigningKey)
         .do("Read mfile", this.#readMfile)
         .do("Process modules", SPLIT,
           this.#splitPackageDirs,
@@ -102,6 +113,7 @@ export default class Muddy {
         .do("Generate XML Document", this.#generateXMLDocument)
         .do("Generate config.lua", this.#generateConfigLua)
         .do("Process resources", this.#processResources)
+        .do("Sign the package", this.#signPackage)
         .do("Zzzzzzzzzzip", this.#closeTheBarnDoor)
         .do("Record built stamp", this.#recordBuildStamp)
         .do("Write .output", IF, ctx => ctx.mfile.outputFile, this.#writeOutputFile)
@@ -770,6 +782,59 @@ export default class Muddy {
 
     if(Promised.hasRejected(settled))
       Promised.throw(`Copying resources.`, settled)
+  }
+
+  /**
+   * Confirms the signing key can be used before any work is done, so a build
+   * asked to sign never ends in an unsigned package.
+   *
+   * @private
+   * @param {object} ctx - The context object
+   * @returns {Promise<unknown>} The context object
+   */
+  #checkSigningKey = async ctx => {
+    const fingerprint = await Signature.assertCanSign(this.#signingKey)
+
+    glog.info(c`Signing with the key {<B}${fingerprint}{B>}`)
+
+    if(this.#publicKeyUrl !== null)
+      glog.info(c`Naming {other}${this.#publicKeyUrl}{/} as where that key is published`)
+
+    return ctx
+  }
+
+  /**
+   * Signs the staged package when a key was given. The work directory holds
+   * exactly what gets zipped, so the signature covers the whole package.
+   *
+   * @private
+   * @param {object} ctx - The context object
+   * @returns {Promise<unknown>} The context object
+   */
+  #signPackage = async ctx => {
+    const {mfile, workDirectory} = ctx
+
+    if(this.#signingKey === null) {
+      // Only a resource can have put a signature folder here.
+      if(await workDirectory.hasDirectory(Signature.DIRECTORY))
+        glog.warn(
+          c`{other}src/resources/${Signature.DIRECTORY}{/} is being packed as it is. `+
+          `That folder holds a package's signature, and a signature made for `+
+          `another build does not match this one. Consider removing it.`
+        )
+
+      return ctx
+    }
+
+    const count = await Signature.sign(
+      workDirectory, this.#signingKey, mfile.package, this.#publicKeyUrl
+    )
+
+    glog.info(
+      c`Signed a manifest of ${count} file(s) into {other}${Signature.DIRECTORY}/{/}`
+    )
+
+    return ctx
   }
 
   /**
