@@ -43,7 +43,7 @@ npx @gesslar/muddy --help
 ## Install as a dependency, if you want, you don't have to
 
 ```shell
-npm i -d @gesslar/muddy
+npm i -D @gesslar/muddy
 ```
 
 ## Features unique to muddy
