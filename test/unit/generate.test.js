@@ -182,6 +182,17 @@ describe("--generate / -g option", () => {
       assert.match(content, /A test pkg/)
     })
 
+    it("should point the README at muddy's own documentation", async () => {
+      const content = await readFile(
+        path.join(projectDir, "README.md"), "utf8"
+      )
+      assert.match(
+        content,
+        /\[muddy documentation\]\(https:\/\/muddy\.gesslar\.io\/format\/layout\/\)/
+      )
+      assert.doesNotMatch(content, /demonnic\/muddler/)
+    })
+
     it("should emit a tailored MuddyHelper.lua wired to the project", async () => {
       const helper = path.join(projectDir, "testpkg.MuddyHelper.lua")
       assert.ok(await exists(helper), "helper should be emitted")
