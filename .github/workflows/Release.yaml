@@ -12,6 +12,7 @@ jobs:
     secrets: inherit
     permissions:
       contents: write
+      id-token: write
 
   AttachMpackage:
     needs: Release
